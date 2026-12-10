@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101418">
+  <meta name="description" content="Convierte una clase de resolución en un simulacro interactivo y revisa cada respuesta con la voz original de la docente.">
+  <title>SIMULA-GO</title>
+  <link rel="stylesheet" href="./style.css">
+  <link rel="icon" type="image/png" href="./simula-go-192.png">
+  <link rel="apple-touch-icon" href="./simula-go-180.png">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="identity" href="./" aria-label="SIMULA-GO, inicio">
+      <img src="./simula-go-192.png" width="36" height="36" alt="">
+      <span>SIMULA<b>-GO</b></span>
+    </a>
+    <button id="theme" class="icon-button" type="button" aria-label="Cambiar a modo claro" title="Cambiar tema"></button>
+  </header>
+  <main id="app"></main>
+  <dialog id="confirm" aria-labelledby="dialog-title">
+    <h2 id="dialog-title">Finalizar simulacro</h2>
+    <p id="dialog-detail"></p>
+    <form method="dialog" class="actions"><button class="secondary" value="continue">Seguir respondiendo</button><button value="finish">Calificar</button></form>
+  </dialog>
+  <footer><span>SIMULA-GO</span><span>Importación de clases · Examen · Revisión</span></footer>
+</body>
+</html>

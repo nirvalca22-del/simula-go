@@ -1,0 +1,260 @@
+import {mkdir,readdir,readFile,writeFile,rename,copyFile,rm} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {dirname,join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {categories} from '../public/categories.js';
+import {grade,scaleFor} from '../public/quiz.js';
+import {normalizeMeta,inferMeta,reviewSummary,applyQuestionReview,applyRankingReview,preserveManual} from './review.mjs';
+import {JobError} from './schema.mjs';
+import {restoreVerified} from './verified.mjs';
+
+// Perfiles por defecto sin datos personales. Los correos reales se cargan desde
+// un archivo privado (data/perfiles.json o la variable SIMULA_PERFILES) que no se publica.
+const defaultProfiles=[
+  {id:'creador',login:'creador@example.com',name:'Creador',admin:true},
+  {id:'usuario-02',login:'usuario02@example.com',name:'Usuario 02',admin:false},
+  {id:'usuario-03',login:'usuario03@example.com',name:'Usuario 03',admin:false},
+  {id:'invitado',login:'invitado',name:'Invitado',admin:false}
+];
+function loadProfiles(){
+  const file=process.env.SIMULA_PERFILES||join(dirname(fileURLToPath(import.meta.url)),'..','data','perfiles.json');
+  try{
+    const list=JSON.parse(readFileSync(file,'utf8'));
+    if(!Array.isArray(list)||!list.length) throw new Error('perfiles.json debe ser una lista no vacía');
+    return list.map(profile=>({id:String(profile.id),login:String(profile.login),name:String(profile.name),admin:Boolean(profile.admin)}));
+  }catch(error){
+    if(error.code==='ENOENT') return defaultProfiles;
+    throw error;
+  }
+}
+export const profiles=Object.freeze(loadProfiles());
+export const validId=value=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
+export const recordFiles=Object.freeze({
+  audio:'clase.mp3',markdown:'fuentes.md',inputTranscript:'transcripcion-aportada.md',questionnaire:'cuestionario.pdf',
+  pdfSlides:'diapositivas.pdf',pptSlides:'diapositivas.ppt',pptxSlides:'diapositivas.pptx'
+});
+export const userFile=profile=>profile.login==='invitado'?'Invitado':profile.login;
+export const version=()=>new Date().toISOString();
+
+export async function readJson(file,fallback){
+  try{return JSON.parse(await readFile(file,'utf8'));}
+  catch(error){if(error.code==='ENOENT') return fallback;throw error;}
+}
+
+export async function atomicJson(file,value){
+  await mkdir(dirname(file),{recursive:true});
+  const temporary=file+'.'+randomUUID()+'.tmp';
+  try{
+    await writeFile(temporary,JSON.stringify(value,null,2)+'\n',{mode:0o600});
+    await rename(temporary,file);
+  }finally{await rm(temporary,{force:true});}
+}
+
+export async function directories(path){
+  try{return (await readdir(path,{withFileTypes:true})).filter(child=>child.isDirectory()).map(child=>child.name);}
+  catch(error){if(error.code==='ENOENT') return [];throw error;}
+}
+
+export function createRepository(root){
+  const examRoot=join(root,'Simulacros'),userRoot=join(root,'Usuarios');
+  const examDir=id=>join(examRoot,id);
+  const examFile=id=>join(examDir(id),'simulacro.json');
+  const progressFile=(profile,id)=>join(userRoot,userFile(profile),id+'.json');
+  const rawRecord=id=>readJson(examFile(id),null);
+  const record=async id=>restoreVerified(await rawRecord(id));
+  const locks=new Map();
+  function exclusive(key,action){
+    const previous=locks.get(key)||Promise.resolve();
+    const current=previous.catch(()=>{}).then(action);
+    locks.set(key,current);
+    void current.finally(()=>{if(locks.get(key)===current) locks.delete(key);}).catch(()=>{});
+    return current;
+  }
+
+  const getProgress=(profile,id)=>readJson(progressFile(profile,id),{draft:null,attempts:[]});
+  const allExams=async()=>Promise.all((await directories(examRoot)).filter(validId).map(record)).then(rows=>rows.filter(Boolean));
+  async function progressList(profile){
+    const folder=join(userRoot,userFile(profile));
+    try{
+      return (await readdir(folder)).filter(name=>name.endsWith('.json')&&validId(name.slice(0,-5))).map(name=>name.slice(0,-5));
+    }catch(error){if(error.code==='ENOENT') return [];throw error;}
+  }
+
+  async function catalogue(profile){
+    const rows=(await allExams()).filter(entry=>!entry.deleted);
+    return Promise.all(rows.map(async row=>{
+      const {draft,attempts}=await getProgress(profile,row.id);
+      const meta=normalizeMeta(row.meta||inferMeta(row.exam.titulo_simulacro));
+      const scale=scaleFor(row.group,row.exam.preguntas.length);
+      return {id:row.id,title:row.exam.titulo_simulacro,group:row.group,updated:row.updated,count:row.exam.preguntas.length,
+        fecha:meta.fecha,tema:meta.tema,scale,
+        ...(profile.admin?{review:reviewSummary(row)}:{}),
+        completed:attempts.length>0,attempts:attempts.length,resumable:Boolean(draft),last:attempts.length?
+          (({items,...stats})=>stats)(grade(row.exam.preguntas,attempts.at(-1).answers,{scale})):undefined};
+    }));
+  }
+
+  async function publish(job,result){
+    const dir=examDir(job.id);
+    return exclusive(job.id,async()=>{
+      await mkdir(dir,{recursive:true});
+      const assets=[];
+      for(const [key,file] of Object.entries({
+        audio:result.audio,questionnaire:job.paths.questionnaire,inputTranscript:job.paths.transcript,
+        pdfSlides:job.paths.presentation?.endsWith('.pdf')?job.paths.presentation:null,
+        pptSlides:job.paths.presentation?.endsWith('.ppt')?job.paths.presentation:null,
+        pptxSlides:job.paths.presentation?.endsWith('.pptx')?job.paths.presentation:null
+      })){
+        if(!file) continue;
+        await copyFile(file,join(dir,recordFiles[key]));
+        assets.push(key);
+      }
+      if(result.markdown){
+        await writeFile(join(dir,recordFiles.markdown),result.markdown,{mode:0o600});
+        assets.push('markdown');
+      }
+      const entry={id:job.id,updated:version(),created:version(),group:job.group,
+        meta:normalizeMeta({...inferMeta(result.exam.titulo_simulacro),...Object.fromEntries(Object.entries(job.meta||{}).filter(([,value])=>value))}),
+        exam:result.exam,sources:result.sources||{},
+        ranking:result.ranking||null,duration:result.duration,assets,note:result.note||'',
+        processing:result.processing||null,history:[]};
+      await atomicJson(examFile(job.id),entry);
+      return restoreVerified(entry);
+    });
+  }
+
+  function repair(id,result){
+    return exclusive(id,async()=>{
+      const row=await rawRecord(id);
+      if(!row||row.deleted) throw new JobError('No se encontró el simulacro.',404);
+      const byId=new Map(result.exam.preguntas.map(question=>[question.id,question]));
+      const sources={...row.sources};
+      const preguntas=row.exam.preguntas.map(old=>{
+        const fresh=byId.get(old.id), sameKey=!old.respuesta_correcta||old.respuesta_correcta===fresh?.respuesta_correcta;
+        if(!fresh) return old;
+        const hasClip=Number.isFinite(old.audio_inicio_segundos)&&Number.isFinite(old.audio_fin_segundos);
+        const prior=sources[old.id], detected=result.sources?.[old.id];
+        const replaceClip=hasClip&&sameKey&&detected?.kind==='explanation'&&detected.audioRange&&
+          !prior?.audioRange&&!prior?.transcript;
+        if(detected){
+          const source={...detected,...(!sameKey||prior?.kind==='explanation'&&detected.kind!=='explanation'?prior:null)};
+          if(!sameKey&&source.kind==='explanation'&&!prior?.transcript) source.kind='discussion';
+          if(hasClip&&!replaceClip&&source.audioRange&&
+            (source.audioRange.start!==old.audio_inicio_segundos||source.audioRange.end!==old.audio_fin_segundos)){
+            delete source.audioRange;
+          }
+          sources[old.id]={...prior,...source};
+        }
+        return {...old,respuesta_correcta:sameKey?(fresh.respuesta_correcta||old.respuesta_correcta):old.respuesta_correcta,
+          explicacion_detallada:old.explicacion_detallada||(sameKey?fresh.explicacion_detallada:''),
+          audio_inicio_segundos:hasClip&&!replaceClip?old.audio_inicio_segundos:fresh.audio_inicio_segundos,
+          audio_fin_segundos:hasClip&&!replaceClip?old.audio_fin_segundos:fresh.audio_fin_segundos};
+      });
+      if(result.inputTranscript&&result.inputTranscript!==join(examDir(id),recordFiles.inputTranscript)){
+        await copyFile(result.inputTranscript,join(examDir(id),recordFiles.inputTranscript));
+      }
+      const addedAssets=[];
+      if(result.audio&&!row.assets.includes('audio')){
+        await copyFile(result.audio,join(examDir(id),recordFiles.audio));
+        addedAssets.push('audio');
+      }
+      if(result.inputTranscript) addedAssets.push('inputTranscript');
+      const kept=preserveManual(row,{preguntas,sources});
+      const manualRanking=row.ranking?.manual;
+      const entry={...row,exam:{...row.exam,preguntas:kept.preguntas},sources:kept.sources,
+        ranking:manualRanking?row.ranking:(result.ranking?.entries?.length||0)>=(row.ranking?.entries?.length||0)?result.ranking||row.ranking:row.ranking,
+        duration:result.duration||row.duration,assets:[...new Set([...row.assets,'markdown',...addedAssets])],note:result.note||'',
+        processing:result.processing||row.processing||null,updated:version()};
+      const file=join(examDir(id),recordFiles.markdown),temporary=file+'.'+randomUUID()+'.tmp';
+      try{
+        await writeFile(temporary,result.markdown,{mode:0o600});
+        await rename(temporary,file);
+        await atomicJson(examFile(id),entry);
+      }finally{await rm(temporary,{force:true});}
+      return restoreVerified(entry);
+    });
+  }
+
+  function edit(id,changes){
+    return exclusive(id,async()=>{
+      const row=await rawRecord(id);
+      if(!row||row.deleted) throw new JobError('No se encontró el simulacro.',404);
+      const updated=changes.delete?{id,deleted:true,updated:version()}:{...row,updated:version()};
+      if(!changes.delete){
+        const {title,group}=changes;
+        if(typeof title!=='string'||!title.trim()||title.trim().length>180||!Object.hasOwn(categories,group)){
+          throw new JobError('Indica un título y un tipo de simulacro válidos.');
+        }
+        updated.exam={...row.exam,titulo_simulacro:title.trim()};
+        updated.group=group;
+        if('fecha' in changes||'tema' in changes){
+          updated.meta=normalizeMeta({...(row.meta||inferMeta(row.exam.titulo_simulacro)),
+            ...('fecha' in changes?{fecha:changes.fecha}:{}),...('tema' in changes?{tema:changes.tema}:{})},true);
+        }
+      }
+      await atomicJson(examFile(id),updated);
+      return updated;
+    });
+  }
+
+  function saveProgress(profile,id,body){
+    return exclusive(profile.id+id,async()=>{
+      const row=await record(id);
+      if(!row||row.deleted) throw new JobError('No se encontró el simulacro.',404);
+      if(!validId(body.attempt)||typeof body.answers!=='object'||body.answers===null||Array.isArray(body.answers)){
+        throw new JobError('El intento no es válido.');
+      }
+      const state=await getProgress(profile,id);
+      if(state.attempts.some(item=>item.attempt===body.attempt)) return state;
+      const questions=row.exam.preguntas;
+      const answers={};
+      const sameDraft=state.draft?.attempt===body.attempt?state.draft:null;
+      const locked=new Set(sameDraft?.confirmed||[]);
+      for(const question of questions){
+        const answer=locked.has(question.id)?sameDraft.answers[question.id]:body.answers[question.id];
+        if(question.alternativas.some(item=>item.letra===answer)) answers[question.id]=answer;
+      }
+      const confirmed=[...new Set([...locked,...(Array.isArray(body.confirmed)?body.confirmed:[])])]
+        .filter(id=>Number.isSafeInteger(id)&&Object.hasOwn(answers,id));
+      const progress={attempt:body.attempt,answers,updated:version(),
+        confirmed,
+        current:Math.max(0,Math.min(questions.length-1,Number.isSafeInteger(body.current)?body.current:0)),
+        deadline:Number.isSafeInteger(body.deadline)?Math.max(0,body.deadline):0,
+        mode:body.mode==='examen'?'examen':'practica'};
+      if(body.done===true){
+        const result=grade(questions,answers,{scale:scaleFor(row.group,questions.length)});
+        const {items,...stats}=result;
+        state.attempts.push({...progress,stats});
+        if(state.draft?.attempt===body.attempt) state.draft=null;
+      }else state.draft=progress;
+      state.updated=progress.updated;
+      await atomicJson(progressFile(profile,id),state);
+      return state;
+    });
+  }
+
+  function review(id,questionId,changes,profile){
+    return exclusive(id,async()=>{
+      const row=await rawRecord(id);
+      if(!row||row.deleted) throw new JobError('No se encontró el simulacro.',404);
+      const updated=applyQuestionReview(row,questionId,changes,{by:profile.id,at:version()});
+      updated.updated=version();
+      await atomicJson(examFile(id),updated);
+      return restoreVerified(updated);
+    });
+  }
+
+  function reviewRanking(id,ranking,profile){
+    return exclusive(id,async()=>{
+      const row=await rawRecord(id);
+      if(!row||row.deleted) throw new JobError('No se encontró el simulacro.',404);
+      const updated=applyRankingReview(row,ranking,{by:profile.id,at:version()});
+      updated.updated=version();
+      await atomicJson(examFile(id),updated);
+      return restoreVerified(updated);
+    });
+  }
+
+  return {review,reviewRanking,root,examDir,examFile,record,publish,repair,edit,allExams,getProgress,progressFile,progressList,saveProgress,catalogue,exclusive};
+}

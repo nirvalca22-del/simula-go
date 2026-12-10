@@ -1,0 +1,11 @@
+{
+  "name": "simulacroaudio-ai",
+  "version": "2.5.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server/index.mjs",
+    "test": "node --test"
+  }
+}

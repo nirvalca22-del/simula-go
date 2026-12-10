@@ -1,0 +1,18 @@
+node_modules/
+data/
+.env
+*.tmp
+server/media-tools/*.exe
+server/media-tools/*.gz
+server/media-tools/*.xz
+dist/
+dist/*.exe
+*.keystore
+*.jks
+
+# Datos privados de clases reales (transcripción y PDF): no se publican
+test/private/
+test/fixtures/real-*.json.gz
+
+# Clips de audio y catálogo derivados de clases (datos privados)
+server/vendor/verified/

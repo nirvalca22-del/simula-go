@@ -1,0 +1,6 @@
+[
+  {"id":"creador","login":"correo-del-creador@gmail.com","name":"Creador","admin":true},
+  {"id":"usuario-02","login":"correo-usuario-02@gmail.com","name":"Usuario 02","admin":false},
+  {"id":"usuario-03","login":"correo-usuario-03@gmail.com","name":"Usuario 03","admin":false},
+  {"id":"invitado","login":"invitado","name":"Invitado","admin":false}
+]

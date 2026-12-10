@@ -1,0 +1,135 @@
+import {readFile} from 'node:fs/promises';
+import {examSchema,JobError} from './schema.mjs';
+import {localTranscriber} from './local-speech.mjs';
+
+const providers={
+  transcription:{openai:'OPENAI_API_KEY',deepgram:'DEEPGRAM_API_KEY'},
+  analysis:{openai:'OPENAI_API_KEY',anthropic:'ANTHROPIC_API_KEY'}
+};
+
+export function configuration(env=process.env){
+  const speech=env.TRANSCRIPTION_PROVIDER||'openai';
+  const analysis=env.ANALYSIS_PROVIDER||'openai';
+  const settings=[[providers.transcription,speech],[providers.analysis,analysis]];
+  if(settings.some(([map,provider])=>!Object.hasOwn(map,provider))){
+    return {ready:false,reason:'Selecciona proveedores válidos en el archivo .env.'};
+  }
+  const missing=[...new Set(settings.map(([map,provider])=>map[provider]).filter(key=>!env[key]?.trim()))];
+  return {speech,analysis,ready:!missing.length,reason:missing.length?'Configura '+missing.join(' y ')+' en el archivo .env.':''};
+}
+
+async function send(provider,url,options,signal,fetcher=fetch){
+  for(let attempt=0;attempt<2;attempt++){
+    let response;
+    try{
+      response=await fetcher(url,{...options,signal:signal?AbortSignal.any([signal,AbortSignal.timeout(240000)]):AbortSignal.timeout(240000)});
+    }catch(error){
+      if(signal?.aborted) throw signal.reason;
+      if(attempt===0&&error.name!=='TimeoutError') continue;
+      throw new JobError('No se pudo conectar con '+provider+'. Verifica la conexión y vuelve a intentar.',502);
+    }
+    if(response.ok){
+      try{return await response.json();}
+      catch{throw new JobError(provider+' devolvió una respuesta ilegible.',502);}
+    }
+    await response.body?.cancel().catch(()=>{});
+    if(response.status===401||response.status===403) throw new JobError('El servidor de '+provider+' rechazó la credencial configurada.',502);
+    if(response.status===429) throw new JobError(provider+' alcanzó su límite de uso o de facturación. Intenta más tarde.',503);
+    if(response.status>=500&&attempt===0) continue;
+    throw new JobError(provider+' no pudo procesar la solicitud. Comprueba la disponibilidad del modelo configurado.',502);
+  }
+}
+
+function timeRows(rows){
+  if(!Array.isArray(rows)) return [];
+  return rows.flatMap(row=>{
+    const text=(row.text||row.punctuated_word||row.word||'').trim();
+    return text&&Number.isFinite(row.start)&&Number.isFinite(row.end)&&row.start>=0&&row.end>row.start?
+      [{text,start:row.start,end:row.end}]:[];
+  });
+}
+
+function compactWords(words){
+  const segments=[];
+  for(const word of words){
+    const previous=segments.at(-1);
+    if(!previous||word.start-previous.end>.65||previous.end-previous.start>5||
+      /[.?!]$/.test(previous.text)){
+      segments.push({...word});
+    }else{
+      previous.text+=' '+word.text;
+      previous.end=word.end;
+    }
+  }
+  return segments;
+}
+
+export function createProviders(env=process.env,fetcher=fetch){
+  const config=configuration(env);
+  const speechKey=providers.transcription[config.speech];
+  const analysisKey=providers.analysis[config.analysis];
+  const remoteSpeech=Boolean(speechKey&&env[speechKey]?.trim());
+  const analysisReady=Boolean(analysisKey&&env[analysisKey]?.trim());
+  const local=!remoteSpeech?localTranscriber(env):null;
+  const transcriptionReady=Boolean(remoteSpeech||local);
+  const language=env.TRANSCRIPTION_LANGUAGE||'es';
+  async function speech(path,signal){
+    const data=await readFile(path,{signal});
+    if(config.speech==='deepgram'){
+      const url=new URL('https://api.deepgram.com/v1/listen');
+      url.search=new URLSearchParams({model:env.DEEPGRAM_MODEL||'nova-3',language,smart_format:'true'});
+      const result=await send('Deepgram',url,{
+        method:'POST',headers:{Authorization:'Token '+env.DEEPGRAM_API_KEY,'Content-Type':'audio/mpeg'},body:data
+      },signal,fetcher);
+      const part=result.results?.channels?.[0]?.alternatives?.[0];
+      if(!part) throw new JobError('Deepgram no entregó una transcripción utilizable.',502);
+      return {segments:compactWords(timeRows(part.words)),words:timeRows(part.words)};
+    }
+    const form=new FormData();
+    form.append('file',new Blob([data],{type:'audio/mpeg'}),'tramo.mp3');
+    form.append('model',env.OPENAI_TRANSCRIPTION_MODEL||'whisper-1');
+    form.append('language',language);
+    form.append('response_format','verbose_json');
+    form.append('timestamp_granularities[]','segment');
+    form.append('timestamp_granularities[]','word');
+    const result=await send('OpenAI','https://api.openai.com/v1/audio/transcriptions',{
+      method:'POST',headers:{Authorization:'Bearer '+env.OPENAI_API_KEY},body:form
+    },signal,fetcher);
+    if(!Array.isArray(result.segments)){
+      throw new JobError('El modelo de transcripción configurado no devolvió marcas por segmento.',502);
+    }
+    const segments=timeRows(result.segments.filter(segment=>!(segment.no_speech_prob>.8&&segment.avg_logprob<-.7)));
+    return {segments,words:timeRows(result.words)};
+  }
+  async function structure(system,user,signal,{schema=examSchema,name='simulacro'}={}){
+    let content;
+    if(config.analysis==='anthropic'){
+      const result=await send('Anthropic','https://api.anthropic.com/v1/messages',{
+        method:'POST',headers:{'x-api-key':env.ANTHROPIC_API_KEY,'anthropic-version':'2023-06-01',
+          'anthropic-beta':'server-side-fallback-2026-07-01','Content-Type':'application/json'},
+        body:JSON.stringify({
+          model:env.ANTHROPIC_ANALYSIS_MODEL||'claude-opus-5-5',max_tokens:16000,system,
+          fallbacks:'default',output_config:{format:{type:'json_schema',schema}},
+          messages:[{role:'user',content:user}]
+        })
+      },signal,fetcher);
+      if(result.stop_reason==='refusal') throw new JobError('El modelo de análisis declinó procesar este simulacro. Revísalo manualmente.',502);
+      if(result.stop_reason==='end_turn') content=result.content?.find(block=>block.type==='text')?.text;
+    }else{
+      const result=await send('OpenAI','https://api.openai.com/v1/chat/completions',{
+        method:'POST',headers:{Authorization:'Bearer '+env.OPENAI_API_KEY,'Content-Type':'application/json'},
+        body:JSON.stringify({
+          model:env.OPENAI_ANALYSIS_MODEL||'gpt-4o',max_completion_tokens:14000,
+          messages:[{role:'system',content:system},{role:'user',content:user}],
+          response_format:{type:'json_schema',json_schema:{name,strict:true,schema}}
+        })
+      },signal,fetcher);
+      if(result.choices?.[0]?.finish_reason==='stop') content=result.choices[0].message?.content;
+    }
+    if(!content) throw new JobError('El análisis no terminó. Prueba con una clase más corta.',502);
+    try{return JSON.parse(content);}
+    catch{throw new JobError('El proveedor devolvió un examen sin formato válido.',502);}
+  }
+  return {...config,ready:transcriptionReady&&analysisReady,transcriptionReady,analysisReady,
+    localAudio:Boolean(local),prepare:local?.prepare,speech:local?.speech||speech,structure};
+}
