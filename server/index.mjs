@@ -289,7 +289,7 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
       member();
       try{await drive.finish(url.searchParams);}
       catch(error){return redirectTo(res,'/?drive='+encodeURIComponent(error instanceof JobError?error.message:'No se pudo vincular Drive.'));}
-      return redirectTo(res,'/?drive=Vinculación autorizada. El respaldo se está sincronizando.');
+      return redirectTo(res,'/?drive='+encodeURIComponent('Vinculación autorizada. El respaldo se está sincronizando.'));
     }
     if(url.pathname==='/api/drive/sync'&&req.method==='POST'){
       const user=member();
