@@ -1,6 +1,19 @@
-# SIMULA-GO 2.10.0
+# SIMULA-GO 2.11.0
 
 Aplicación web independiente. Importa una clase, reconstruye un cuestionario interactivo, conserva el avance por usuario y reproduce la voz original al revisar las respuestas.
+
+## Novedades de 2.11.0 · Drive con un botón y verificación cruzada
+
+- **Google Drive sin importar archivos.** El recuadro ya no tiene selector de archivos. La primera vez en cada PC, SIMULA-GO
+  detecta solo el archivo `client_secret….json` de Google Cloud en Descargas, Escritorio o Documentos (o lo trae el instalador
+  personal con `SIMULAGO_DRIVE_CLIENT_SEED`); luego se pulsa *Conectar con Google* una sola vez.
+- **Guardar y actualizar en Drive.** Un botón sube lo hecho en esta PC y trae lo hecho en las otras: simulacros, avances,
+  estadísticas y también la lista de alumnos (`SIMULA-GO/Usuarios/perfiles.json`, gana la versión más reciente). Además se
+  sincroniza solo al abrir la app, tras cada importación o cambio y cada 10 minutos.
+- **Verificación cruzada y revisión minuciosa.** La segunda revisión agrega una búsqueda en toda la clase (no solo entre vecinas)
+  y una verificación cruzada: una clave se confirma sola si coinciden dos fuentes independientes (clave escrita, explicación de la
+  docente y repaso final); el texto y el audio, si tratan de la pregunta. Las discrepancias se marcan como *conflicto*.
+  En *Revisar evidencia* hay un botón *Revisión minuciosa para completar al 100%*.
 
 ## Novedades de 2.10.0 · Sin importación por Drive
 

@@ -12,11 +12,12 @@
 // y al leer se combinan los dos.
 import {randomBytes,createHash} from 'node:crypto';
 import {createReadStream,createWriteStream} from 'node:fs';
-import {mkdir,rename,rm,stat} from 'node:fs/promises';
+import {mkdir,readdir,readFile,rename,rm,stat} from 'node:fs/promises';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
-import {join} from 'node:path';
-import {profiles,validId,userFile,recordFiles,readJson,atomicJson,version} from './repository.mjs';
+import {join,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {profiles,validId,userFile,recordFiles,readJson,atomicJson,version,saveProfiles,profilesStamp,PROFILES_STAMP} from './repository.mjs';
 import {JobError} from './schema.mjs';
 
 const account=profiles[0].login;
@@ -84,9 +85,36 @@ export function createDrive(env,repo,{request=fetch,interval=10*60*1000}={}){
   let cachedToken,work,last='',error='',scheduled,folderId='',notify,timer,client;
   const stateTime=10*60*1000;
 
+  // Sin selector de archivos: el cliente OAuth se toma, en este orden, de .env, de la configuración guardada,
+  // del instalador privado (drive-client.seed.json) o del archivo «client_secret….json» que Google Cloud
+  // descarga en Descargas, Escritorio o Documentos.
+  let lookedUp=0;
+  async function discover(){
+    const seed=join(dirname(fileURLToPath(import.meta.url)),'drive-client.seed.json');
+    const home=env.USERPROFILE||env.HOME||'';
+    const folders=[repo.root,...(home?['Downloads','Descargas','Desktop','Escritorio','Documents','Documentos',
+      join('OneDrive','Desktop'),join('OneDrive','Escritorio'),join('OneDrive','Documents'),join('OneDrive','Documentos')].map(name=>join(home,name)):[])];
+    const files=[{path:seed,time:Infinity}];
+    for(const folder of folders){
+      let names=[];
+      try{names=await readdir(folder);}catch{continue;}
+      for(const name of names) if(/^client_secret.*\.json$/i.test(name)){
+        try{files.push({path:join(folder,name),time:(await stat(join(folder,name))).mtimeMs});}catch{}
+      }
+    }
+    for(const {path} of files.sort((a,b)=>b.time-a.time)){
+      try{return clientFromJson(await readFile(path,'utf8'));}catch{}
+    }
+    return null;
+  }
   async function credentials(){
     if(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET) return {clientId:env.GOOGLE_CLIENT_ID,clientSecret:env.GOOGLE_CLIENT_SECRET,fixed:true};
     if(client===undefined) client=await readJson(configFile,null);
+    if(!client?.clientId&&Date.now()-lookedUp>15000){
+      lookedUp=Date.now();
+      const found=await discover();
+      if(found){await atomicJson(configFile,found);client=found;}
+    }
     return client?.clientId&&client?.clientSecret?client:null;
   }
   async function configure({json,code,clientId,clientSecret}){
@@ -368,6 +396,25 @@ export function createDrive(env,repo,{request=fetch,interval=10*60*1000}={}){
     }
   }
 
+  // Lista de alumnos del creador: se guarda en Usuarios/perfiles.json y gana la versión más reciente,
+  // así los alumnos dados de alta en una PC aparecen en las demás PC del creador.
+  async function syncProfiles(users,entries){
+    const entry=entries.find(item=>item.name==='perfiles.json'&&item.mimeType!==folderMime);
+    const local=await profilesStamp(repo.root),cloud=properties(entry).revision||'';
+    if(entry&&cloud>local){
+      const remote=await read(entry);
+      if(Array.isArray(remote?.list)&&remote.list[0]?.login===account&&remote.updated===cloud){
+        try{await saveProfiles(repo.root,remote.list.map(({id,login,name,admin})=>({id:String(id),login:String(login),name:String(name),admin:Boolean(admin)})),cloud);}
+        catch{}
+      }
+      return;
+    }
+    if(entry&&cloud===local) return;
+    const stamp=local||version();
+    if(!local) await atomicJson(join(repo.root,PROFILES_STAMP),{updated:stamp});
+    await put(users,'perfiles.json',null,{updated:stamp,list:profiles.map(({id,login,name,admin})=>({id,login,name,admin}))},stamp,entry);
+  }
+
   async function creatorSync(linked){
     const root=await ensureFolder('root',ROOT,await listing('root'),{simulago:'raiz'});
     folderId=root;
@@ -376,6 +423,7 @@ export function createDrive(env,repo,{request=fetch,interval=10*60*1000}={}){
     const users=await ensureFolder(root,'Usuarios',rootChildren,{simulago:'usuarios'});
     await syncExams(exams,{publish:true});
     const subfolders=await listing(users);
+    await syncProfiles(users,subfolders);
     const shared=new Set(linked.shared||[]);
     for(const profile of profiles){
       const folder=await ensureFolder(users,userFile(profile),subfolders,

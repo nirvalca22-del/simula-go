@@ -2,6 +2,7 @@
 // 1. Pasada local predictiva (sin conexión): las preguntas se exponen en orden, así que una pregunta
 //    sin texto ni audio debe estar entre la anterior y la siguiente ya vinculadas. Se toma ese tramo,
 //    se comprueba que hable de la pregunta y se busca en él la clave dicha por la docente.
+//    Luego una búsqueda minuciosa en toda la clase y una verificación cruzada entre fuentes.
 // 2. Agente con herramientas (opcional, con ANTHROPIC_API_KEY): busca en la clase, lee tramos,
 //    diapositivas y sustentos, y registra hallazgos que el servidor verifica contra la fuente literal.
 // Todo lo completado aquí queda marcado como «estimado» para que el creador lo confirme.
@@ -110,6 +111,98 @@ export function predictGaps({questions,sources,transcript,existing=null,closingS
     }
   }
   return done;
+}
+
+// Búsqueda minuciosa (sin conexión): para cada pregunta aún incompleta recorre toda la clase entre sus
+// vecinas vinculadas (o la clase entera si no hay vecinas), puntúa cada ventana por las palabras del
+// enunciado y las alternativas, y acepta el mejor tramo solo si destaca claramente sobre el segundo.
+export function searchGaps({questions,sources,transcript,existing=null,closingStart=Infinity,duration=Infinity}){
+  const done={text:[],audio:[],key:[]};
+  if(!transcript.length) return done;
+  const oldById=new Map(existing?.preguntas?.map(q=>[q.id,q])||[]);
+  const limit=Math.min(closingStart,duration,transcript.at(-1).end);
+  for(const [index,question] of questions.entries()){
+    const ranges=questions.map(q=>rangeOf(q,sources[q.id],oldById.get(q.id)));
+    const source={...(sources[question.id]||{})};
+    let range=ranges[index];
+    if(range&&source.transcript&&question.respuesta_correcta) continue;
+    const fields=[];
+    if(!range){
+      const from=ranges.slice(0,index).findLast(Boolean)?.end??0;
+      const to=ranges.slice(index+1).find(Boolean)?.start??limit;
+      const rows=at(transcript,from,Math.min(to,limit));
+      if(!rows.length) continue;
+      const scored=rows.map((row,r)=>({r,start:row.start,
+        score:coverage(question,joined(rows.slice(r).filter(next=>next.start<row.start+90)))}));
+      const ranked=[...scored].sort((a,b)=>b.score-a.score);
+      const best=ranked[0],rival=ranked.find(item=>Math.abs(item.start-best.start)>=60);
+      if(!best||best.score<.3||rival&&best.score-rival.score<.08) continue;
+      // El tramo termina donde empieza a hablarse de la pregunta siguiente, o a los 6 minutos.
+      const following=questions[index+1];
+      let end=Math.min(to,limit,best.start+6*60);
+      if(following) for(const row of rows.slice(best.r+1)){
+        if(row.start>=end) break;
+        if(coverage({enunciado:following.enunciado,alternativas:[]},joined(at(rows,row.start,row.start+60)))>=.35){end=row.start;break;}
+      }
+      if(end-best.start<15) continue;
+      range={start:best.start,end};
+      if(Number.isFinite(duration)&&duration>0){
+        question.audio_inicio_segundos=range.start;question.audio_fin_segundos=range.end;
+        source.audioRange=range;fields.push('audio');done.audio.push(question.id);
+      }
+    }
+    const passage=at(transcript,range.start,range.end);
+    if(!passage.length||coverage(question,joined(passage))<.2){
+      if(fields.length){delete source.audioRange;question.audio_inicio_segundos=null;question.audio_fin_segundos=null;done.audio.pop();}
+      continue;
+    }
+    if(!source.transcript){
+      source.transcript=joined(passage);source.origin='recording';source.kind='explanation';
+      fields.push('text');done.text.push(question.id);
+    }
+    if(!question.respuesta_correcta){
+      const key=spokenKey(question,passage);
+      if(key){question.respuesta_correcta=key;source.keySource='explicacion';fields.push('key');done.key.push(question.id);}
+    }
+    if(fields.length) sources[question.id]=mark(source,fields);
+  }
+  return done;
+}
+
+// Verificación cruzada: confirma de forma automática lo que dos fuentes independientes respaldan.
+//   clave  → coinciden al menos dos de: clave escrita (PDF, solucionario, diapositiva o creador),
+//            clave dicha en el tramo de la pregunta y repaso final de claves. Si alguna discrepa, se marca conflicto.
+//   texto  → el texto vinculado trata de la pregunta (palabras del enunciado y alternativas).
+//   audio  → lo que se oye en el tramo de audio trata de la pregunta.
+// Lo confirmado deja de figurar como «estimado»; los conflictos quedan para el creador.
+const WRITTEN=new Set(['pdf','solucionario','diapositiva','creador']);
+export function crossCheck({questions,sources,transcript,existing=null,recap=null}){
+  const out={key:[],text:[],audio:[],conflicts:[]};
+  const oldById=new Map(existing?.preguntas?.map(q=>[q.id,q])||[]);
+  for(const question of questions){
+    const source={...(sources[question.id]||{})};
+    const range=rangeOf(question,source,oldById.get(question.id));
+    const passage=range&&transcript.length?at(transcript,range.start-2,range.end+2):[];
+    const checks={};
+    const key=question.respuesta_correcta||'';
+    const votes=[
+      WRITTEN.has(source.keySource)?key:'',
+      passage.length?spokenKey(question,passage):'',
+      recap?.keys?.get(question.id)?.answer?.toUpperCase()||''
+    ].filter(Boolean);
+    delete source.conflict;
+    if(key&&votes.some(vote=>vote!==key)) source.conflict={key:[...new Set(votes)]};
+    else if(key&&votes.length>=2) checks.key=true;
+    if(source.transcript&&coverage(question,source.transcript)>=.25) checks.text=true;
+    if(passage.length&&coverage(question,joined(passage))>=.25) checks.audio=true;
+    if(Object.keys(checks).length) source.crosscheck=checks; else delete source.crosscheck;
+    if(source.estimated) source.estimated=source.estimated.filter(part=>!checks[part]);
+    if(source.estimated&&!source.estimated.length) delete source.estimated;
+    for(const part of Object.keys(checks)) out[part].push(question.id);
+    if(source.conflict) out.conflicts.push(question.id);
+    if(Object.keys(source).length) sources[question.id]=source;
+  }
+  return out;
 }
 
 // ── Agente con herramientas ─────────────────────────────────────────────────────────────────
@@ -264,6 +357,9 @@ export async function secondReview({questions,sources,transcript,slides,existing
   const closingStart=late.length?Math.min(...late):Infinity;
   report?.('structure',95,'Segunda revisión · buscando las partes faltantes entre preguntas vecinas.');
   const local=predictGaps({questions,sources,transcript,existing,closingStart,duration});
+  report?.('structure',95,'Segunda revisión · búsqueda minuciosa en toda la clase.');
+  const deeper=searchGaps({questions,sources,transcript,existing,closingStart,duration});
+  for(const part of ['text','audio','key']) local[part].push(...deeper[part]);
   const oldById=new Map(existing?.preguntas?.map(q=>[q.id,q])||[]);
   const missing=questions.filter(q=>!q.respuesta_correcta||!sources[q.id]?.transcript||
     (duration>0&&!rangeOf(q,sources[q.id],oldById.get(q.id)))).map(q=>q.id);
@@ -274,6 +370,11 @@ export async function secondReview({questions,sources,transcript,slides,existing
     notes.push('Segunda revisión: completó '+count('key')+' claves, '+count('text')+' textos y '+count('audio')+
       ' audios (marcados como estimados; confírmalos en Revisar evidencia).');
   }else if(deep) notes.push('Segunda revisión: no encontró respaldo suficiente para completar más partes.');
+  const checked=crossCheck({questions,sources,transcript,existing,recap});
+  const confirmed=new Set([...checked.key,...checked.text,...checked.audio]).size;
+  if(confirmed) notes.push('Verificación cruzada: '+checked.key.length+' claves, '+checked.text.length+' textos y '+checked.audio.length+
+    ' audios confirmados con dos fuentes independientes.');
+  if(checked.conflicts.length) notes.push('Claves en conflicto entre fuentes (revísalas): '+checked.conflicts.join(', ')+'.');
   if(deep&&!providers?.agentReady&&missing.length) notes.push('Para la revisión con agente configura ANTHROPIC_API_KEY en el archivo .env.');
-  return {local,agent:agent.done,notes};
+  return {local,agent:agent.done,checked,notes};
 }

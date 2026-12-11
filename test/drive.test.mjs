@@ -229,3 +229,37 @@ test('invitaciones y cliente OAuth inválidos se rechazan',()=>{
   assert.throws(()=>clientFromJson('{no json'),/JSON/);
   assert.throws(()=>clientFromJson('{"installed":{"client_id":"x","client_secret":"y"}}'),/Revisa/);
 });
+
+test('dos PC del creador comparten simulacros y alumnos por Drive; el cliente OAuth se detecta en Descargas',async()=>{
+  const store=createStore();
+  const original=profiles.map(profile=>({...profile}));
+  const home=await mkdtemp(join(tmpdir(),'saa-home-'));
+  const {mkdir}=await import('node:fs/promises');
+  await mkdir(join(home,'Downloads'));
+  await writeFile(join(home,'Downloads','client_secret_123-abc.apps.googleusercontent.com.json'),googleJson);
+  const pcA=await installation(store,creatorProfile.login,{HOME:home});
+  const pcB=await installation(store,creatorProfile.login,{HOME:home});
+  const {saveProfiles,newStudent}=await import('../server/repository.mjs');
+  try{
+    // Sin elegir archivos: ambas PC encuentran el cliente OAuth en Descargas.
+    assert.equal((await pcA.client.status()).configured,true);
+    assert.equal((await pcB.client.status()).configured,true);
+    await pcA.authorize(creatorProfile);
+    await pcA.repo.publish({id:examId,group:'diario',paths:{}},{exam:demo,audio:null,duration:0,markdown:'Fuentes'});
+    const added=newStudent(profiles,{name:'Alumna Nueva',login:'nueva@example.test'});
+    await saveProfiles(pcA.repo.root,[...profiles,added]);
+    await pcA.client.sync();
+    assert.ok(store.byName('perfiles.json'),'la lista de alumnos queda en Drive');
+
+    // La otra PC aún tiene la lista inicial; al sincronizar trae simulacro y alumna.
+    await saveProfiles(pcB.repo.root,original,'');
+    await pcB.authorize(creatorProfile);
+    await pcB.client.sync();
+    assert.ok(await pcB.repo.record(examId),'el simulacro importado en la PC A aparece en la PC B');
+    assert.ok(profiles.some(profile=>profile.login==='nueva@example.test'),'la alumna dada de alta en la PC A aparece en la PC B');
+  }finally{
+    await saveProfiles(pcA.repo.root,original);
+    await pcA.close();await pcB.close();
+    await rm(home,{recursive:true,force:true});
+  }
+});

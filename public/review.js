@@ -53,7 +53,10 @@ export async function showReview(ctx,id,{focus}={}){
     const list=(label,ids)=>ids.length?`<li><strong>${label}:</strong> ${ids.join(', ')}</li>`:`<li><strong>${label}:</strong> completo</li>`;
     return `<ul class="plain-list review-summary">${list('Claves pendientes',s.key)}${list('Texto pendiente',s.text)}${list('Audio pendiente',s.audio)}
       <li><strong>Preguntas con las tres evidencias verificadas:</strong> ${s.verified} de ${s.total}</li>
-      <li><strong>Ranking:</strong> ${s.ranking?s.ranking+' puestos':'pendiente'}</li></ul>`;
+      ${s.conflicts?.length?`<li><strong>Claves en conflicto entre fuentes:</strong> ${s.conflicts.join(', ')}</li>`:''}
+      <li><strong>Ranking:</strong> ${s.ranking?s.ranking+' puestos':'pendiente'}</li></ul>
+      ${s.key.length||s.text.length||s.audio.length||s.conflicts?.length?`<div class="actions"><button class="secondary" type="button" id="rv-deep">${icon('refresh',16)} Revisión minuciosa para completar al 100%</button></div>
+      <p class="muted">Vuelve a analizar la clase: busca entre preguntas vecinas y en toda la clase, contrasta cada clave con dos fuentes independientes (clave escrita, explicación de la docente y repaso final) y, si está configurado, consulta al agente. Lo que confirme se marca como verificado.</p>`:''}`;
   }
   function processingLine(){
     const p=data.processing;
@@ -103,6 +106,8 @@ export async function showReview(ctx,id,{focus}={}){
       <label>Enunciado<textarea name="enunciado" rows="3">${esc(q.enunciado)}</textarea></label>
       ${q.alternativas.map(option=>`<label class="alt-edit"><span class="letter">${option.letra}</span><input name="alt-${option.letra}" value="${esc(option.texto)}"></label>`).join('')}
       ${source.estimated?.length?`<p class="notice">Segunda revisión: ${esc(source.estimated.map(part=>({key:'clave',text:'texto',audio:'audio'})[part]).join(', '))} completado${source.estimated.length>1?'s':''} por estimación${source.agent?' (agente, confianza '+esc(source.agent)+')':''}. Confírmalo marcando las casillas.</p>`:''}
+      ${st.conflict?`<p class="notice">Las fuentes no coinciden en la clave: ${esc((st.conflict.key||[]).join(' / '))}. Escucha el tramo y fija la correcta.</p>`:''}
+      ${st.auto&&Object.values(st.auto).some(Boolean)?`<p class="muted">Confirmado por verificación cruzada (dos fuentes coinciden): ${esc(Object.entries(st.auto).filter(([,on])=>on).map(([part])=>({key:'clave',text:'texto',audio:'audio'})[part]).join(', '))}.</p>`:''}
       <fieldset class="review-block"><legend>Clave ${chip(statusLabel[st.key],st.key)}</legend>
         <div class="import-fields"><label>Alternativa correcta<select name="respuesta_correcta"><option value="">Pendiente</option>
           ${q.alternativas.map(option=>`<option ${option.letra===q.respuesta_correcta?'selected':''}>${option.letra}</option>`).join('')}</select></label>
@@ -186,6 +191,8 @@ export async function showReview(ctx,id,{focus}={}){
   function bind(){
     app.querySelector('#rv-back').onclick=()=>{if(!dirty||confirm('Hay cambios sin guardar. ¿Salir?')) onBack();};
     app.querySelector('#rv-open').onclick=()=>ctx.openBank(id);
+    const deep=app.querySelector('#rv-deep');
+    if(deep) deep.onclick=()=>{if(!dirty||confirm('Hay cambios sin guardar. ¿Continuar?')) ctx.deepReview?.(data.title);};
     app.querySelector('#rv-pending').onchange=event=>{onlyPending=event.target.checked;render();};
     app.querySelectorAll('[data-pick]').forEach(button=>button.onclick=()=>{
       if(dirty&&!confirm('Hay cambios sin guardar. ¿Cambiar de pregunta?')) return;

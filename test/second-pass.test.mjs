@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {questionsFromPdf,splitTrailingNote,withSlideNotes} from '../server/documents.mjs';
-import {predictGaps,agentReview,secondReview} from '../server/second-pass.mjs';
+import {predictGaps,searchGaps,crossCheck,agentReview,secondReview} from '../server/second-pass.mjs';
+import {evidenceStatus} from '../server/review.mjs';
 
 const option=(letra,texto)=>({letra,texto});
 const question=(id,enunciado,texts,key='')=>({id,enunciado,alternativas:texts.map((t,i)=>option('ABCD'[i],t)),
@@ -92,6 +93,40 @@ test('el agente registra solo hallazgos verificables y respeta las vecinas', asy
 
 test('sin clave de API la segunda revisión explica cómo activar el agente', async()=>{
   const questions=bank();
-  const {notes}=await secondReview({questions,sources:{},transcript,slides:[],existing:null,recap:null,duration:400,providers:{agentReady:false},deep:true});
+  // Con la clase completa la búsqueda local basta; con una clase sin relación quedan pendientes.
+  const full=await secondReview({questions,sources:{},transcript,slides:[],existing:null,recap:null,duration:400,providers:{agentReady:false},deep:true});
+  assert.ok(full.notes.some(note=>/completó 1 claves, 3 textos y 3 audios/.test(note)),full.notes.join(' | '));
+  const other=[{start:0,end:60,text:'Hoy hablaremos del calendario de clases y de la inscripción.'}];
+  const {notes}=await secondReview({questions:bank(),sources:{},transcript:other,slides:[],existing:null,recap:null,duration:400,providers:{agentReady:false},deep:true});
   assert.ok(notes.some(note=>/ANTHROPIC_API_KEY/.test(note)));
+});
+
+test('la búsqueda minuciosa encuentra una pregunta sin vecinas vinculadas', ()=>{
+  const questions=bank();
+  const sources={};
+  const done=searchGaps({questions,sources,transcript,duration:400});
+  assert.ok(done.text.includes(2),'completa el texto de la pregunta 2');
+  assert.match(sources[2].transcript,/alimentos en mal estado/);
+  assert.equal(questions[1].respuesta_correcta,'D');
+  assert.ok(sources[2].audioRange.start>=90&&sources[2].audioRange.start<=140);
+  assert.ok(sources[2].audioRange.end<=275,'no invade la pregunta siguiente');
+});
+
+test('la verificación cruzada confirma lo que coincide y marca conflictos', ()=>{
+  const questions=bank();
+  questions[0].audio_inicio_segundos=0;questions[0].audio_fin_segundos=95;
+  questions[2].audio_inicio_segundos=265;questions[2].audio_fin_segundos=365;questions[2].respuesta_correcta='A';
+  const sources={
+    1:{transcript:'Pregunta uno sobre el principio de legalidad y la garantía de ley cierta.',keySource:'pdf',estimated:['text']},
+    3:{transcript:'Tercera pregunta: informe policial y sus características según las reformas.',keySource:'pdf'}
+  };
+  const result=crossCheck({questions,sources,transcript});
+  assert.deepEqual(result.key,[1]);
+  assert.deepEqual(result.conflicts,[3]);
+  assert.equal(sources[1].estimated,undefined,'lo confirmado deja de ser estimado');
+  const row={exam:{preguntas:questions},sources};
+  assert.equal(evidenceStatus(row,questions[0]).key,'verificado');
+  assert.equal(evidenceStatus(row,questions[0]).auto.key,true);
+  assert.equal(evidenceStatus(row,questions[2]).key,'automatico');
+  assert.deepEqual(evidenceStatus(row,questions[2]).conflict.key,['A','D']);
 });

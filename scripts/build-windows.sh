@@ -40,6 +40,10 @@ if [[ -n "${SIMULAGO_PERFILES_SEED:-}" ]]; then
   # Archivo privado con los correos reales: solo en el instalador personal, nunca en el repositorio.
   cp "$SIMULAGO_PERFILES_SEED" "$staging/payload/server/perfiles.seed.json"
 fi
+if [[ -n "${SIMULAGO_DRIVE_CLIENT_SEED:-}" ]]; then
+  # Cliente OAuth de escritorio del creador: solo en el instalador personal, nunca en el repositorio.
+  cp "$SIMULAGO_DRIVE_CLIENT_SEED" "$staging/payload/server/drive-client.seed.json"
+fi
 cp "$project/package.json" "$project/.env.example" "$staging/payload/"
 mkdir -p "$(dirname "$destination")"
 cd "$staging"

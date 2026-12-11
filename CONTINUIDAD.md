@@ -1,4 +1,16 @@
-# Continuidad de SIMULA-GO 2.10.0
+# Continuidad de SIMULA-GO 2.11.0
+
+## Cambios de 2.11.0
+
+- `drive.mjs`: `discover()` busca el cliente OAuth (semilla `server/drive-client.seed.json`, `client_secret*.json` en
+  DATA_DIR y en Descargas/Escritorio/Documentos de `USERPROFILE`/`HOME`), como mucho cada 15 s. `syncProfiles` sincroniza
+  `Usuarios/perfiles.json` con la marca `perfiles-version.json` (`repository.saveProfiles(root,list,stamp)`, `profilesStamp`).
+- `second-pass.mjs`: `searchGaps` (búsqueda en toda la clase con margen sobre el segundo candidato) y `crossCheck`
+  (`sources[id].crosscheck`, `sources[id].conflict`). `review.evidenceStatus` cuenta `crosscheck` como verificado y devuelve
+  `auto` y `conflict`; `reviewSummary` incluye `conflicts`.
+- UI: recuadro Drive sin selector de archivos (solo código de invitación), botón `#sync` «Guardar y actualizar en Drive»;
+  `review.js` con `#rv-deep` (usa `ctx.deepReview`).
+- `scripts/build-windows.sh`: `SIMULAGO_DRIVE_CLIENT_SEED` opcional.
 
 ## Cambios de 2.10.0
 

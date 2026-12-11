@@ -284,3 +284,7 @@ details.rank summary{cursor:pointer}
 .bg-status p{margin:0;display:flex;gap:.4rem;align-items:center}
 .bg-job{display:grid;gap:.2rem}.bg-job span{font-weight:600}.bg-job progress{width:100%}.bg-job small{color:var(--muted,#9aa4b2)}
 .heading-actions{display:flex;align-items:center;gap:.5rem}
+.drive-tools #sync{display:inline-flex;align-items:center;gap:.4rem}
+.drive-tools #sync[hidden]{display:none}
+.drive-tools #sync.spinning svg{animation:sg-spin 1s linear infinite}
+@keyframes sg-spin{to{transform:rotate(360deg)}}

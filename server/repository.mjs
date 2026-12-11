@@ -60,9 +60,15 @@ export function checkProfiles(list){
   }
   return list;
 }
-export async function saveProfiles(root,list){
+// La marca de versión permite que otra PC del creador traiga la lista más reciente desde Drive.
+export const PROFILES_STAMP='perfiles-version.json';
+export async function profilesStamp(root){
+  return (await readJson(join(root,PROFILES_STAMP),{}))?.updated||'';
+}
+export async function saveProfiles(root,list,stamp=version()){
   checkProfiles(list);
   await atomicJson(join(root,PROFILES_FILE),list.map(({id,login,name,admin})=>({id,login,name,admin:Boolean(admin)})));
+  await atomicJson(join(root,PROFILES_STAMP),{updated:stamp});
   replaceProfiles(list);
   return profiles;
 }

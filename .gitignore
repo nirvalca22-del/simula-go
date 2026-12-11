@@ -16,3 +16,8 @@ test/fixtures/real-*.json.gz
 
 # Clips de audio y catálogo derivados de clases (datos privados)
 server/vendor/verified/
+
+# Semillas privadas del instalador personal
+server/perfiles.seed.json
+server/drive-client.seed.json
+client_secret*.json

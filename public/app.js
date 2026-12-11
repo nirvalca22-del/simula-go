@@ -254,17 +254,21 @@ if(!portable){
 function driveSection(){
   return `<section class="surface flow drive-tools" id="drive-panel"><h2>Google Drive</h2>
     <p class="configuration" id="drive-status">Comprobando conexión…</p>
-    <form id="drive-config" class="fields" hidden>
-      ${profile.admin?'<label>Archivo del cliente OAuth descargado de Google Cloud (JSON)<input type="file" name="json" accept=".json,application/json"></label>':''}
-      <label>${profile.admin?'o código de invitación (si ya configuraste Drive en otra PC)':'Código de invitación del creador'}<input name="code" autocomplete="off" spellcheck="false" placeholder="SGO1-…"></label>
-      <button type="submit" class="secondary">Guardar configuración</button>
-    </form>
-    <div class="actions"><a class="secondary button" id="drive-connect" href="/api/drive/connect" hidden>Conectar Drive</a>
-      <button class="secondary" id="sync" hidden>Sincronizar ahora</button>
-      <a id="drive-link" target="_blank" rel="noopener" hidden>Abrir carpeta</a>
-      <button class="secondary" id="drive-disconnect" hidden>Desvincular</button></div>
+    <div id="drive-setup" hidden>
+      ${profile.admin?`<p class="muted">Primera vez en esta PC: guarda en tu carpeta <strong>Descargas</strong> el archivo <code>client_secret….json</code> del cliente OAuth de Google Cloud. SIMULA-GO lo detecta solo; no hace falta elegirlo.</p>
+      <div class="actions"><button type="button" class="secondary" id="drive-find">Buscar de nuevo</button></div>`:''}
+      <details ${profile.admin?'':'open'}><summary>${profile.admin?'¿Ya configuraste Drive en otra PC? Usa su código':'Código de invitación del creador'}</summary>
+        <form id="drive-config" class="fields">
+          <label>Código de invitación<input name="code" autocomplete="off" spellcheck="false" placeholder="SGO1-…"></label>
+          <button type="submit" class="secondary">Guardar código</button>
+        </form></details>
+    </div>
+    <div class="actions"><a class="button" id="drive-connect" href="/api/drive/connect" hidden>Conectar con Google</a>
+      <button id="sync" hidden>${icon('refresh',17)} ${profile.admin?'Guardar y actualizar en Drive':'Actualizar desde Drive'}</button>
+      <a id="drive-link" target="_blank" rel="noopener" hidden>Abrir carpeta SIMULA-GO</a>
+      <button class="text-button" id="drive-disconnect" hidden>Desvincular</button></div>
     <details id="drive-invite" hidden><summary>Invitar a los alumnos</summary>
-      <p class="muted">Cada alumno instala SIMULA-GO en su PC, ingresa con su correo, pega este código en <strong>Google Drive</strong> y pulsa <strong>Conectar Drive</strong> con su propia cuenta de Google. Verá los simulacros y guardará su avance en su subcarpeta; no podrá modificar los simulacros.</p>
+      <p class="muted">Cada alumno instala SIMULA-GO en su PC, ingresa con su correo, pega este código en <strong>Google Drive</strong> y pulsa <strong>Conectar con Google</strong> con su propia cuenta. Verá los simulacros y guardará su avance en su subcarpeta; no podrá modificar los simulacros. Este mismo código sirve para configurar otra PC tuya.</p>
       <textarea id="invite-code" rows="3" readonly></textarea>
       <div class="actions"><button type="button" class="secondary" id="copy-invite">Copiar código</button></div>
       <p class="muted" id="drive-shared"></p></details>
@@ -277,24 +281,26 @@ function setupDrive(){
   $('#sync').onclick=async event=>{
     const button=event.currentTarget;
     button.disabled=true;
-    $('#drive-status').textContent='Sincronizando simulacros y avances…';
+    button.classList.add('spinning');
+    $('#drive-status').textContent=profile.admin?'Guardando en Drive y trayendo los cambios de tus otras PC…':'Trayendo los simulacros y guardando tu avance…';
     try{
       await request('/api/drive/sync',{method:'POST'});
       await loadCatalogue();
+      notice(profile.admin?'Listo: los cambios quedaron guardados en el Drive y se verán al ingresar desde otra PC o el celular.':'Listo: simulacros y avance actualizados.');
     }catch(reason){notice(reason.message);}
-    finally{if(screen==='home'){button.disabled=false;void updateDrive();}}
+    finally{button.classList.remove('spinning');if(screen==='home'){button.disabled=false;void updateDrive();}}
   };
   $('#drive-config').onsubmit=async event=>{
     event.preventDefault();
-    const form=event.currentTarget, code=form.elements.code.value.trim(), upload=form.elements.json?.files?.[0];
-    if(!code&&!upload) return notice('Pega el código de invitación o elige el archivo JSON del cliente OAuth.');
+    const form=event.currentTarget, code=form.elements.code.value.trim();
+    if(!code) return notice('Pega el código de invitación.');
     try{
-      const data=code?{code}:{json:await upload.text()};
-      await request('/api/drive/config',{method:'POST',data});
+      await request('/api/drive/config',{method:'POST',data:{code}});
       notice('');
       void updateDrive();
     }catch(reason){notice(reason.message);}
   };
+  if($('#drive-find')) $('#drive-find').onclick=()=>void updateDrive();
   $('#drive-disconnect').onclick=async()=>{
     if(!confirm('¿Desvincular Google Drive en esta PC? Los datos locales se conservan.')) return;
     try{await request('/api/drive/disconnect',{method:'POST'});void updateDrive();}
@@ -318,16 +324,16 @@ async function updateDrive(){
     const drive=await request('/api/drive');
     if(!panel.isConnected) return;
     const when=drive.last?' · Última sincronización '+new Date(drive.last).toLocaleString('es-PE'):' · Sincronización en curso.';
-    const role=drive.role==='creador'?'PC del creador: publica los simulacros en el Drive de '+drive.owner:
+    const role=drive.role==='creador'?'Conectado con '+drive.owner+'. Simulacros, avances, estadísticas y alumnos se guardan en la carpeta SIMULA-GO y se comparten con tus otras PC y el celular':
       'PC de alumno ('+drive.email+'): recibe los simulacros del Drive de '+drive.owner+' y guarda tu avance en tu subcarpeta';
     panel.textContent=drive.error||(drive.connected?role+when:
-      drive.configured?(profile.admin?'Conecta '+drive.owner+' para publicar los simulacros y recibir los avances.':
+      drive.configured?(profile.admin?'Pulsa «Conectar con Google» e ingresa con '+drive.owner+' (solo la primera vez en esta PC).':
         'Conecta tu cuenta de Google ('+profile.login+') para recibir los simulacros y guardar tu avance.'):
-      profile.admin?'Guardado local activo. Para usar Drive, elige el archivo JSON del cliente OAuth de Google Cloud (ver guía en el README).':
+      profile.admin?'Guardado solo en esta PC. Falta configurar Google Drive una vez.':
         'Guardado local activo. Pega el código de invitación que te envió el creador.');
     const canConnect=hostPC||location.protocol==='https:';
-    if(!canConnect&&!drive.connected) panel.textContent='Vincula Google Drive desde SIMULA-GO en la PC.';
-    $('#drive-config').hidden=drive.configured||!canConnect;
+    if(!canConnect&&!drive.connected) panel.textContent=drive.configured?'Vincula Google Drive desde SIMULA-GO en la PC.':'Guardado en la PC. Configura Google Drive desde SIMULA-GO en la PC.';
+    $('#drive-setup').hidden=drive.configured||!canConnect;
     $('#drive-connect').hidden=!canConnect||!drive.configured||drive.connected&&!drive.error;
     $('#sync').hidden=!drive.connected;
     $('#drive-disconnect').hidden=!drive.connected||!canConnect;
@@ -412,7 +418,7 @@ function renderCatalogue(){
 function openReview(id,focus){
   if(portable) return notice('La revisión de evidencia se usa en la aplicación con servidor.');
   return showReview({app,request,icon,notice,display,setRelease:fn=>{releaseAudio=fn;},
-    onBack:message=>showHome(message||''),openBank},id,{focus});
+    onBack:message=>showHome(message||''),openBank,deepReview:title=>reprocessClass(id,title,{},true)},id,{focus});
 }
 
 function editBank(row){

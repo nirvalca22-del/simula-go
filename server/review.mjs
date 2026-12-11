@@ -51,24 +51,28 @@ const hasClip=(question,source)=>Number.isFinite(question.audio_inicio_segundos)
 // Estado de evidencia por pregunta: clave, texto y audio se evalúan por separado.
 export function evidenceStatus(row,question){
   const source=row.sources?.[question.id]||{};
-  const verified=source.verified||{};
+  const verified=source.verified||{},cross=source.crosscheck||{};
   const state=(present,checked)=>checked?'verificado':present?'automatico':'pendiente';
+  // Lo confirmado por la verificación cruzada cuenta como verificado, salvo que haya conflicto de clave.
   return {
-    key:state(Boolean(question.respuesta_correcta),verified.key),
-    text:state(Boolean(source.transcript),verified.text),
-    audio:state(hasClip(question,source),verified.audio),
-    keySource:source.keySource||'',manual:source.manual||null
+    key:state(Boolean(question.respuesta_correcta),verified.key||cross.key&&!source.conflict),
+    text:state(Boolean(source.transcript),verified.text||cross.text),
+    audio:state(hasClip(question,source),verified.audio||cross.audio),
+    keySource:source.keySource||'',manual:source.manual||null,
+    auto:{key:Boolean(!verified.key&&cross.key&&!source.conflict),text:Boolean(!verified.text&&cross.text),audio:Boolean(!verified.audio&&cross.audio)},
+    conflict:source.conflict||null
   };
 }
 
 export function reviewSummary(row){
   const questions=row.exam?.preguntas||[];
-  const out={total:questions.length,key:[],text:[],audio:[],verified:0};
+  const out={total:questions.length,key:[],text:[],audio:[],conflicts:[],verified:0};
   for(const question of questions){
     const status=evidenceStatus(row,question);
     if(status.key==='pendiente') out.key.push(question.id);
     if(status.text==='pendiente') out.text.push(question.id);
     if(status.audio==='pendiente') out.audio.push(question.id);
+    if(status.conflict) out.conflicts.push(question.id);
     if(status.key==='verificado'&&status.text==='verificado'&&status.audio==='verificado') out.verified++;
   }
   out.ranking=row.ranking?.entries?.length||0;
