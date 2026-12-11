@@ -1,6 +1,14 @@
-# SIMULA-GO 2.6.0
+# SIMULA-GO 2.7.0
 
 Aplicación web independiente. Importa una clase, reconstruye un cuestionario interactivo, conserva el avance por usuario y reproduce la voz original al revisar las respuestas.
+
+## Novedades de 2.7.0 · Alumnos desde la app
+
+- **Alumnos (creador).** Botón *Alumnos* en el inicio: agrega un alumno con nombre y correo de Google, cámbiale el
+  nombre o quítalo. Al quitarlo pierde el acceso (y el permiso de Drive), pero su avance se conserva. La lista vive en
+  `perfiles.json` dentro de los datos privados; nunca se publica.
+- **Código personal.** Con Google Drive vinculado, cada alumno tiene un código `SGO1-…` que incluye su perfil. El alumno
+  lo pega en *¿Alumno nuevo? Activa tu acceso* en la pantalla de ingreso de su PC y queda listo para entrar con su correo.
 
 ## Novedades de 2.6.0 · Seguimiento diario
 
@@ -52,7 +60,7 @@ Probado con el caso real del 20/02/2024 (MP4 de 1 h 48 min + PDF de 20 preguntas
 
 ## Instalar y conectar
 
-1. **Windows de 64 bits.** Abre `SIMULA-GO_2-6-0_Instalar_Windows_x64.exe`. Crea el acceso directo **SIMULA-GO** con el cuervo verde y abre la aplicación en tu navegador. La edición distribuida lleva el motor Node.js incluido. La instalación es por usuario.
+1. **Windows de 64 bits.** Abre `SIMULA-GO_2-7-0_Instalar_Windows_x64.exe`. Crea el acceso directo **SIMULA-GO** con el cuervo verde y abre la aplicación en tu navegador. La edición distribuida lleva el motor Node.js incluido. La instalación es por usuario.
 2. **Android.** Instala `SIMULA-GO_Android.apk`. Si Android pide autorización para instalar el archivo desde tu navegador o gestor de archivos, concédela para esta instalación. Acepta la solicitud de añadir el icono a la pantalla de inicio o usa **Añadir a pantalla de inicio** dentro de la aplicación.
 3. **Conectar el celular.** En la PC inicia sesión y abre **Conectar celular**. Escribe en Android la dirección que muestra, por ejemplo `http://192.168.1.30:4173`. Cuando cambie la red o la dirección de la PC, usa **Cambiar PC**. Si Windows solicita acceso de red para el servidor, permite las redes privadas.
 4. **iPhone.** Abre esa misma dirección en Safari. En **Compartir**, selecciona **Añadir a pantalla de inicio** y activa **Abrir como app web** si aparece. El icono se añade con el nombre **SIMULA-GO**. [Guía de Apple](https://support.apple.com/es-es/guide/iphone/iphea86e5236/ios)
@@ -156,7 +164,7 @@ La demo HTML abre el repositorio con el perfil de prueba **Creador**. Puedes cam
 
 Pulsa **Cargar datos de prueba** para responder tres preguntas ya preparadas, sin consumir servicios externos. La voz proviene de la clase de Especialidad Penal del 21/01/2025. Los números de pregunta corresponden a esa clase. El ranking de la demo usa participantes de ejemplo.
 
-Ejecuta `npm test` con FFmpeg disponible (62 pruebas en 2.6.0). Las pruebas cubren la sesión y permisos, el flujo MP4 y MP3, la conservación del cuestionario, las notas, los recortes, los cambios en vivo entre sesiones y las operaciones de respaldo con respuestas simuladas de Google Drive.
+Ejecuta `npm test` con FFmpeg disponible (65 pruebas en 2.7.0). Las pruebas cubren la sesión y permisos, el flujo MP4 y MP3, la conservación del cuestionario, las notas, los recortes, los cambios en vivo entre sesiones y las operaciones de respaldo con respuestas simuladas de Google Drive.
 
 ## Compilar los instaladores
 

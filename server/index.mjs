@@ -10,11 +10,11 @@ import {pipeline} from 'node:stream/promises';
 import {createProviders} from './providers.mjs';
 import {JobError} from './schema.mjs';
 import {processClass} from './pipeline.mjs';
-import {createRepository,validId,recordFiles,readJson,atomicJson,profiles} from './repository.mjs';
+import {createRepository,validId,recordFiles,readJson,atomicJson,profiles,useProfiles,saveProfiles,newStudent} from './repository.mjs';
 import {qualityReport,mistakeDeck,topicStats,groupRanking} from './insights.mjs';
 import {createInbox} from './inbox.mjs';
 import {createAccounts} from './accounts.mjs';
-import {createDrive} from './drive.mjs';
+import {createDrive,readInvitation} from './drive.mjs';
 import {categories} from '../public/categories.js';
 import {createLive} from './live.mjs';
 import {verifiedFile} from './verified.mjs';
@@ -29,7 +29,7 @@ const assets=new Set(['index.html','style.css','app.js','audio.js','quiz.js','de
 const jobPath=/^\/api\/jobs\/([\da-f-]{36})(?:\/(media|questionnaire|presentation|transcript|start))?$/i;
 const examPath=/^\/api\/exams\/([\da-f-]{36})(?:\/(audio|transcripcion|progreso|reprocesar|extracto|revision)(?:\/(ranking|\d{1,3}))?)?$/i;
 const formats={media:['.mp4','.mp3'],questionnaire:['.pdf'],presentation:['.ppt','.pptx','.pdf'],transcript:['.md']};
-const appVersion='2.6.0';
+const appVersion='2.7.0';
 const dataFolder=fileURLToPath(new URL('../data',import.meta.url));
 
 async function payload(req){
@@ -107,6 +107,7 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
         if(description.size>limit) throw new JobError('El archivo supera el máximo de '+(role==='media'?maxMB:maxDocs)+' MB.',413);
         return {extension,size:description.size};
   }
+  useProfiles(repository.root);
   const accounts=createAccounts(env.APP_PASSWORD||'1234');
   const live=createLive();
   drive.onSynced?.(()=>live.change());
@@ -264,7 +265,9 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
     const verifyOrigin=()=>{
       if(!sameOrigin||req.headers['sec-fetch-site']==='cross-site') throw new JobError('La solicitud debe iniciarse desde la aplicación.',403);
     };
-    const profile=accounts.active(req);
+    // La sesión solo vale mientras el perfil siga registrado (el creador puede dar de baja a un alumno).
+    const session=accounts.active(req);
+    const profile=session&&profiles.find(item=>item.id===session.id&&item.login===session.login)||null;
     const studentPC=await drive.readOnly?.().catch(()=>false);
     const authenticated=(creator=false)=>{
       if(!profile) throw new JobError('Ingresa a tu cuenta para continuar.',401);
@@ -338,6 +341,65 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
       const user=member();
       await drive.sync();
       return json(res,200,await drive.status(user));
+    }
+    // 2 · Gestión de alumnos (creador) ---------------------------------------------
+    const studentView=async person=>({id:person.id,login:person.login,name:person.name,
+      invitation:await drive.invitationFor?.(person).catch(()=>null)||null});
+    if(url.pathname==='/api/alumnos'&&req.method==='GET'){
+      authenticated(true);
+      const shared=await drive.sharedLogins?.().catch(()=>null)??null;
+      const items=await Promise.all(profiles.filter(person=>!person.admin&&person.login!=='invitado').map(async person=>({
+        ...await studentView(person),drive:shared?shared.includes(person.login):null})));
+      return json(res,200,{items,driveLinked:Array.isArray(shared)});
+    }
+    if(url.pathname==='/api/alumnos'&&req.method==='POST'){
+      authenticated(true);
+      const list=profiles.map(person=>({...person}));
+      const student=newStudent(list,await payload(req));
+      const guest=list.findIndex(person=>person.login==='invitado');
+      list.splice(guest<0?list.length:guest,0,student);
+      await saveProfiles(repository.root,list);
+      drive.schedule();
+      return json(res,201,await studentView(student));
+    }
+    const studentMatch=url.pathname.match(/^\/api\/alumnos\/([a-z0-9-]{1,40})$/);
+    if(studentMatch&&['PATCH','DELETE'].includes(req.method)){
+      authenticated(true);
+      const list=profiles.map(person=>({...person}));
+      const index=list.findIndex(person=>person.id===studentMatch[1]);
+      if(index<0||list[index].admin||list[index].login==='invitado') throw new JobError('No se encontró el alumno.',404);
+      if(req.method==='PATCH'){
+        const name=String((await payload(req)).name||'').trim();
+        list[index]={...list[index],name};
+        await saveProfiles(repository.root,list);
+        return json(res,200,await studentView(list[index]));
+      }
+      const [removed]=list.splice(index,1);
+      let warning='';
+      try{await drive.revoke?.(removed.login);}
+      catch{warning=' No se pudo retirar el acceso en Drive: hazlo desde la carpeta SIMULA-GO de tu Drive.';}
+      await saveProfiles(repository.root,list);
+      return json(res,200,{ok:true,message:removed.name+' ya no puede ingresar. Su avance se conserva.'+warning});
+    }
+    // Alta del alumno en su propia PC con el código personal (solo desde esa PC).
+    if(url.pathname==='/api/alta'&&req.method==='POST'){
+      if(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) throw new JobError('El alta con código se hace desde la propia PC.',403);
+      if(await drive.role?.()==='creador') throw new JobError('Esta PC es la del creador: los alumnos se agregan en «Alumnos».',409);
+      const {code}=await payload(req);
+      const {user}=readInvitation(code);
+      if(!user?.login) throw new JobError('Este código no es personal. Pide al creador tu código desde «Alumnos».',422);
+      const list=profiles.map(person=>({...person}));
+      const existing=list.find(person=>person.login===user.login);
+      if(existing) existing.name=user.name||existing.name;
+      else{
+        const fresh=newStudent(list,{name:user.name||user.login,login:user.login});
+        if(/^[a-z0-9-]{1,40}$/.test(user.id)&&!list.some(person=>person.id===user.id)) fresh.id=user.id;
+        const guest=list.findIndex(person=>person.login==='invitado');
+        list.splice(guest<0?list.length:guest,0,fresh);
+      }
+      await saveProfiles(repository.root,list);
+      if(!(await drive.status()).connected) await drive.configure({code}).catch(()=>{});
+      return json(res,200,{login:user.login,name:user.name});
     }
     if(url.pathname==='/api/calidad'&&req.method==='GET'){
       authenticated(true);

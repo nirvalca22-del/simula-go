@@ -30,7 +30,51 @@ function loadProfiles(){
   }
   return defaultProfiles;
 }
-export const profiles=Object.freeze(loadProfiles());
+// Lista viva: se modifica en el mismo arreglo para que cuentas y Drive vean los cambios.
+export const profiles=loadProfiles().map(profile=>({...profile}));
+const baseline=profiles.map(profile=>({...profile}));
+const PROFILES_FILE='perfiles.json';
+const emailPattern=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function replaceProfiles(list){
+  profiles.splice(0,profiles.length,...list.map(({id,login,name,admin})=>({id,login,name,admin:Boolean(admin)})));
+}
+// Usa la lista guardada en la carpeta de datos del servidor (la que gestiona el creador desde la app).
+export function useProfiles(root){
+  let list=null;
+  try{list=JSON.parse(readFileSync(join(root,PROFILES_FILE),'utf8'));}
+  catch(error){if(error.code!=='ENOENT') throw error;}
+  if(Array.isArray(list)&&list.length) replaceProfiles(list.map(profile=>({id:String(profile.id),login:String(profile.login),name:String(profile.name),admin:Boolean(profile.admin)})));
+  else replaceProfiles(baseline);
+}
+export function checkProfiles(list){
+  if(!list[0]?.admin) throw new JobError('El creador debe ser el primer perfil.');
+  const logins=new Set(),ids=new Set();
+  for(const profile of list){
+    if(!/^[a-z0-9-]{1,40}$/.test(profile.id)) throw new JobError('Identificador de perfil no válido.');
+    if(profile.login!=='invitado'&&!emailPattern.test(profile.login)) throw new JobError('Escribe un correo válido.');
+    if(typeof profile.name!=='string'||!profile.name.trim()||profile.name.length>60) throw new JobError('Escribe un nombre de hasta 60 caracteres.');
+    if(logins.has(profile.login)) throw new JobError('Ese correo ya está registrado.',409);
+    if(ids.has(profile.id)) throw new JobError('Ese perfil ya existe.',409);
+    logins.add(profile.login);ids.add(profile.id);
+  }
+  return list;
+}
+export async function saveProfiles(root,list){
+  checkProfiles(list);
+  await atomicJson(join(root,PROFILES_FILE),list.map(({id,login,name,admin})=>({id,login,name,admin:Boolean(admin)})));
+  replaceProfiles(list);
+  return profiles;
+}
+// Alta de un alumno: correo en minúsculas e identificador único estable.
+export function newStudent(list,{name,login}){
+  const email=String(login||'').trim().toLowerCase(),label=String(name||'').trim();
+  if(!emailPattern.test(email)) throw new JobError('Escribe un correo válido.');
+  if(!label||label.length>60) throw new JobError('Escribe un nombre de hasta 60 caracteres.');
+  if(list.some(profile=>profile.login===email)) throw new JobError('Ese correo ya está registrado.',409);
+  let number=Math.max(1,...list.map(profile=>Number(/^usuario-(\d+)$/.exec(profile.id)?.[1])||0))+1,id;
+  do{id='usuario-'+String(number++).padStart(2,'0');}while(list.some(profile=>profile.id===id));
+  return {id,login:email,name:label,admin:false};
+}
 export const validId=value=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
 export const recordFiles=Object.freeze({
   audio:'clase.mp3',markdown:'fuentes.md',inputTranscript:'transcripcion-aportada.md',questionnaire:'cuestionario.pdf',

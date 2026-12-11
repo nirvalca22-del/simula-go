@@ -5,7 +5,7 @@ import {showReview} from './review.js';
 import {categories} from './categories.js';
 import {api as serverApi,newAttempt,readPending,writePending} from './session.js';
 import {createDemoApi,demoProfiles} from './demo-local.js';
-import {setupInsights,toolsNav,bindTools,inboxSection,setupInbox,newBanner,markSeen,resetAnnouncements} from './insights.js';
+import {setupInsights,toolsNav,bindTools,inboxSection,setupInbox,newBanner,markSeen,resetAnnouncements,enrollSection,setupEnroll} from './insights.js';
 
 const app=document.querySelector('#app');
 const dialog=document.querySelector('#confirm');
@@ -79,10 +79,16 @@ function showLogin(message=''){
         <label>Contraseña<input name="password" type="password" autocomplete="current-password" required></label>
         <button type="submit">Ingresar</button>
       </form><p class="notice" role="alert" data-notice hidden></p>
+      ${hostPC?enrollSection():''}
     </section>
     <section class="surface flow"><h2>Tipos de simulacro</h2><ul class="plain-list">${Object.values(categories).map(label=>`<li>${label}</li>`).join('')}</ul></section></div>
     ${mockCard()}`;
   $('#mock').onclick=openDemo;
+  setupEnroll(app,(login,name)=>{
+    $('#login-form').elements.login.value=login;
+    $('#login-form').elements.password.focus();
+    notice('Listo, '+name+'. Ingresa con tu correo y la contraseña de SIMULA-GO que te dio el creador.');
+  });
   $('#login-form').onsubmit=async event=>{
     event.preventDefault();
     const button=event.submitter;

@@ -25,10 +25,11 @@ export function toolsNav(profile){
     <button class="secondary" type="button" data-tool="repaso">${ctx.icon('list',17)} Repaso de errores</button>
     <button class="secondary" type="button" data-tool="estadisticas">${ctx.icon('audio',17)} Mis estadísticas</button>
     <button class="secondary" type="button" data-tool="ranking">${ctx.icon('check',17)} Ranking del grupo</button>
-    ${profile.admin?`<button class="secondary" type="button" data-tool="calidad">${ctx.icon('file',17)} Calidad diaria</button>`:''}</nav>`;
+    ${profile.admin?`<button class="secondary" type="button" data-tool="calidad">${ctx.icon('file',17)} Calidad diaria</button>
+      <button class="secondary" type="button" data-tool="alumnos">${ctx.icon('list',17)} Alumnos</button>`:''}</nav>`;
 }
 export function bindTools(root){
-  const actions={repaso:showMistakes,estadisticas:showStats,ranking:showGroupRanking,calidad:showQuality};
+  const actions={repaso:showMistakes,estadisticas:showStats,ranking:showGroupRanking,calidad:showQuality,alumnos:showStudents};
   root.querySelectorAll('[data-tool]').forEach(button=>button.onclick=()=>void actions[button.dataset.tool]());
 }
 
@@ -239,3 +240,74 @@ export function markSeen(id){
   return ctx.request('/api/vistos',{method:'POST',data:{ids:[id]}}).catch(()=>{});
 }
 export function resetAnnouncements(){announced=null;}
+
+// 2 · Gestión de alumnos (creador) ------------------------------------------------------
+export async function showStudents(){
+  const body=open('alumnos','Alumnos','Agrega o quita alumnos. Cada uno recibe un código personal para activar SIMULA-GO en su PC.');
+  let data;
+  try{data=await ctx.request('/api/alumnos');}
+  catch(error){body.innerHTML=`<p class="muted">${esc(error.message)}</p>`;return;}
+  const driveText=item=>item.drive===null?'Drive sin vincular en esta PC':item.drive?'Carpetas de Drive compartidas':'Se compartirá en la próxima sincronización';
+  body.innerHTML=`<form id="student-add" class="fields student-add">
+      <label>Nombre<input name="name" maxlength="60" required placeholder="Nombre del alumno"></label>
+      <label>Correo de Google<input name="login" type="email" required placeholder="alumno@gmail.com"></label>
+      <button type="submit">Agregar alumno</button></form>
+    ${data.driveLinked?'':'<p class="configuration">Vincula Google Drive en el inicio para compartir las carpetas y generar los códigos personales.</p>'}
+    <div class="quality-list">${data.items.map(item=>`<article class="surface quality-card student-card" data-student="${esc(item.id)}">
+      <div><h2>${esc(item.name)}</h2><p class="muted">${esc(item.login)} · ${driveText(item)}</p></div>
+      <div class="actions">
+        ${item.invitation?`<button data-code="${esc(item.id)}">Copiar código personal</button>`:''}
+        <button class="secondary" data-rename="${esc(item.id)}">Cambiar nombre</button>
+        <button class="secondary danger" data-remove="${esc(item.id)}">Quitar</button></div></article>`).join('')||'<p class="muted">Todavía no hay alumnos.</p>'}</div>
+    <details class="surface flow"><summary>Cómo activa SIMULA-GO un alumno nuevo</summary><ol>
+      <li>Instala SIMULA-GO en su PC.</li>
+      <li>En la pantalla de ingreso abre «¿Alumno nuevo? Activa tu acceso» y pega su código personal.</li>
+      <li>Ingresa con su correo y la contraseña de SIMULA-GO, y pulsa «Conectar con Google» en el panel Drive.</li></ol></details>`;
+  const find=id=>data.items.find(item=>item.id===id);
+  body.querySelector('#student-add').onsubmit=async event=>{
+    event.preventDefault();
+    const form=event.currentTarget,button=event.submitter;
+    if(button) button.disabled=true;
+    try{
+      await ctx.request('/api/alumnos',{method:'POST',data:Object.fromEntries(new FormData(form))});
+      await showStudents();
+      ctx.notice('Alumno agregado. Copia su código personal y envíaselo por un canal privado.');
+    }catch(error){ctx.notice(error.message);}
+    finally{if(button) button.disabled=false;}
+  };
+  body.querySelectorAll('[data-code]').forEach(button=>button.onclick=async()=>{
+    const item=find(button.dataset.code);
+    try{await navigator.clipboard.writeText(item.invitation);button.textContent='Código copiado';}
+    catch{window.prompt('Copia el código personal de '+item.name,item.invitation);}
+  });
+  body.querySelectorAll('[data-rename]').forEach(button=>button.onclick=async()=>{
+    const item=find(button.dataset.rename),name=window.prompt('Nuevo nombre para '+item.login,item.name);
+    if(!name||name.trim()===item.name) return;
+    try{await ctx.request('/api/alumnos/'+item.id,{method:'PATCH',data:{name:name.trim()}});await showStudents();}
+    catch(error){ctx.notice(error.message);}
+  });
+  body.querySelectorAll('[data-remove]').forEach(button=>button.onclick=async()=>{
+    const item=find(button.dataset.remove);
+    if(!window.confirm('¿Quitar a '+item.name+'? Ya no podrá ingresar y se le retirará el acceso en Drive. Su avance se conserva.')) return;
+    try{const {message}=await ctx.request('/api/alumnos/'+item.id,{method:'DELETE'});await showStudents();ctx.notice(message);}
+    catch(error){ctx.notice(error.message);}
+  });
+}
+
+// Alta en la PC del alumno, desde la pantalla de ingreso.
+export function enrollSection(){
+  return `<details class="surface flow enroll"><summary>¿Alumno nuevo? Activa tu acceso</summary>
+    <form id="enroll-form" class="fields"><label>Código personal que te envió el creador<input name="code" required placeholder="SGO1-…" autocomplete="off"></label>
+    <button type="submit" class="secondary">Activar</button></form></details>`;
+}
+export function setupEnroll(root,onDone){
+  const form=root.querySelector('#enroll-form');
+  if(!form) return;
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    try{
+      const {login,name}=await ctx.request('/api/alta',{method:'POST',data:{code:form.elements.code.value.trim()}});
+      onDone(login,name);
+    }catch(error){ctx.notice(error.message);}
+  };
+}

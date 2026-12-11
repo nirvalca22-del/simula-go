@@ -1,4 +1,13 @@
-# Continuidad de SIMULA-GO 2.6.0
+# Continuidad de SIMULA-GO 2.7.0
+
+## Cambios de 2.7.0
+
+- `server/repository.mjs`: `profiles` es una lista viva; `useProfiles(root)`, `checkProfiles`, `saveProfiles(root,list)`
+  (escribe `DATA_DIR/perfiles.json`) y `newStudent` (siguiente `usuario-NN`). El creador debe seguir primero.
+- `server/drive.mjs`: invitaciones con perfil (`u:{i,l,n}`), `readInvitation`, `invitationFor`, `sharedLogins`, `revoke`.
+- `server/index.mjs`: `GET/POST /api/alumnos`, `PATCH/DELETE /api/alumnos/:id` (creador) y `POST /api/alta` (solo local,
+  rechazado en la PC del creador). Las sesiones caducan si su perfil ya no existe.
+- `public/insights.js`: pantalla *Alumnos* y sección de activación en el ingreso. Pruebas en `test/students.test.mjs`.
 
 ## Cambios de 2.6.0
 

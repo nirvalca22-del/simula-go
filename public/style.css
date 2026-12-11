@@ -267,3 +267,7 @@ details.rank summary{cursor:pointer}
 .inbox-events li{font-size:.86rem;color:var(--muted)}
 .danger-text{color:var(--bad)!important}
 @media (max-width:640px){.quality-card{flex-direction:column;align-items:flex-start}.meter{width:4rem}}
+.student-add{display:grid;grid-template-columns:1fr 1fr auto;gap:.6rem;align-items:end}
+.enroll{margin-top:1rem;padding:.8rem 1rem}
+.enroll summary{cursor:pointer;font-weight:600}
+@media (max-width:640px){.student-add{grid-template-columns:1fr}}

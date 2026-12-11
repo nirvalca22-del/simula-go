@@ -42,17 +42,24 @@ export function mergeProgress(local,remote){
 
 // Código que el creador envía a los alumnos para que su PC use el mismo cliente OAuth.
 // El secreto de un cliente OAuth «de escritorio» no es confidencial según Google.
-export function encodeInvitation({clientId,clientSecret}){
-  return 'SGO1-'+Buffer.from(JSON.stringify({c:clientId,s:clientSecret,o:account})).toString('base64url');
+// El código personal incluye además el perfil del alumno, para darlo de alta en su PC.
+export function encodeInvitation({clientId,clientSecret},user=null){
+  return 'SGO1-'+Buffer.from(JSON.stringify({c:clientId,s:clientSecret,o:account,
+    ...(user?{u:{i:user.id,l:user.login,n:user.name}}:{})})).toString('base64url');
 }
 export function decodeInvitation(code){
+  return readInvitation(code).client;
+}
+export function readInvitation(code){
   const text=String(code||'').trim().replace(/\s+/g,'');
   if(!text.startsWith('SGO1-')) throw new JobError('El código de invitación no es válido.',422);
   let data;
   try{data=JSON.parse(Buffer.from(text.slice(5),'base64url').toString('utf8'));}
   catch{throw new JobError('El código de invitación está incompleto.',422);}
   if(data?.o!==account) throw new JobError('El código no corresponde al Drive de '+account+'.',422);
-  return validClient({clientId:data.c,clientSecret:data.s});
+  const client=validClient({clientId:data.c,clientSecret:data.s});
+  const user=data.u&&typeof data.u==='object'?{id:String(data.u.i||''),login:String(data.u.l||'').toLowerCase(),name:String(data.u.n||'')}:null;
+  return {client,user};
 }
 function validClient({clientId,clientSecret}){
   const id=String(clientId||'').trim(), secret=String(clientSecret||'').trim();
@@ -121,6 +128,37 @@ export function createDrive(env,repo,{request=fetch,interval=10*60*1000}={}){
   }
   async function readOnly(){
     return (await link())?.role==='alumno';
+  }
+  async function role(){
+    return (await link())?.role||'';
+  }
+  // Código personal para un alumno (solo en la PC del creador vinculada).
+  async function invitationFor(profile){
+    const keys=await credentials(),linked=await link();
+    if(!keys||keys.fixed||linked?.role!=='creador') return null;
+    return encodeInvitation(keys,profile);
+  }
+  async function sharedLogins(){
+    const linked=await link();
+    if(linked?.role!=='creador') return null;
+    return [...new Set((linked.shared||[]).map(key=>key.split(':')[0]))];
+  }
+  // Retira los permisos de Drive de un alumno dado de baja. Sus archivos de avance se conservan.
+  async function revoke(login){
+    const linked=await link();
+    if(linked?.role!=='creador') return false;
+    const keys=(linked.shared||[]).filter(key=>key.startsWith(login+':'));
+    const folders=new Set(keys.flatMap(key=>key.split(':').slice(1)));
+    for(const folder of folders){
+      const result=await (await call(base+'/files/'+encodeURIComponent(folder)+'/permissions?fields=permissions(id,emailAddress,role)')).json();
+      for(const item of result.permissions||[]){
+        if(item.emailAddress?.toLowerCase()===login&&item.role!=='owner'){
+          await call(base+'/files/'+encodeURIComponent(folder)+'/permissions/'+encodeURIComponent(item.id),{method:'DELETE'});
+        }
+      }
+    }
+    await atomicJson(file,{...await readJson(file,{}),shared:(linked.shared||[]).filter(key=>!key.startsWith(login+':'))});
+    return true;
   }
 
   async function authorize(viewer){
@@ -392,5 +430,5 @@ export function createDrive(env,repo,{request=fetch,interval=10*60*1000}={}){
     timer.unref?.();
   }
   function close(){clearTimeout(scheduled);clearInterval(timer);}
-  return {authorize,finish,status,sync,schedule,close,configure,disconnect,readOnly,onSynced:callback=>{notify=callback;}};
+  return {authorize,finish,status,sync,schedule,close,configure,disconnect,readOnly,role,invitationFor,sharedLogins,revoke,onSynced:callback=>{notify=callback;}};
 }
