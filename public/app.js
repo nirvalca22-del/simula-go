@@ -5,7 +5,7 @@ import {showReview} from './review.js';
 import {categories} from './categories.js';
 import {api as serverApi,newAttempt,readPending,writePending} from './session.js';
 import {createDemoApi,demoProfiles} from './demo-local.js';
-import {setupInsights,toolsNav,bindTools,inboxSection,setupInbox,newBanner,markSeen,resetAnnouncements,enrollSection,setupEnroll} from './insights.js';
+import {setupInsights,toolsNav,bindTools,driveImportButton,setupBackgroundStatus,newBanner,markSeen,resetAnnouncements,enrollSection,setupEnroll} from './insights.js';
 
 const app=document.querySelector('#app');
 const dialog=document.querySelector('#confirm');
@@ -24,6 +24,7 @@ const icons={
   check:'<path d="m5 12 4 4L19 6"/>',
   x:'<path d="m6 6 12 12M6 18 18 6"/>',
   clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/>',
+  refresh:'<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8m0-4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16m0 4v-4h-4"/>',
   download:'<path d="M12 4v12m-4-4 4 4 4-4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>'
 };
 const icon=(name,size=20)=>`<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[name]}</svg>`;
@@ -123,7 +124,7 @@ function showHome(error=''){
     <h1>Repositorio de simulacros</h1>
     ${portable?'':'<p id="live-status" class="live-status muted">Conectando actualizaciones…</p>'}</div>${portable?`<label class="demo-profile">Perfil de prueba
       <select id="demo-profile">${demoProfiles.map(row=>`<option value="${row.id}" ${row.id===profile.id?'selected':''}>${row.name}</option>`).join('')}</select></label>`:
-      '<button class="secondary" id="logout">Cerrar sesión</button>'}</div>
+      '<div class="heading-actions">'+(profile.admin?driveImportButton():'')+'<button class="secondary" id="logout">Cerrar sesión</button></div>'}</div>
     <nav class="categories" aria-label="Tipos de simulacro">${Object.entries(categories).map(([key,label])=>
       `<button class="secondary" type="button" data-category="${key}" aria-pressed="${category===key}">${label}</button>`).join('')}</nav>
     ${portable?'':toolsNav(profile)}
@@ -145,18 +146,11 @@ function showHome(error=''){
           <button id="drop" type="button" class="drop"><span class="upload-mark">${icon('upload',24)}</span>
             <strong>Arrastra el MP4, MP3, PDF, PPT o MD</strong><span>o selecciona los archivos</span>
             <small>MP4 o MP3 · Hasta ${config.maxMB} MB</small></button>
-          <div class="import-assets">
-            <label>Importar video MP4<input type="file" name="media" accept=".mp4,video/mp4"></label>
-            <label>Importar audio MP3<input type="file" name="mp3" accept=".mp3,audio/mpeg"></label>
-            <label>Importar transcripción MD<input type="file" name="transcript" accept=".md,text/markdown"></label>
-            <label>Cuestionario sin marcar · PDF<input type="file" name="questionnaire" accept=".pdf,application/pdf"></label>
-            <label>Diapositivas · PPT, PPTX o PDF<input type="file" name="presentation" accept=".ppt,.pptx,.pdf"></label></div>
           <input type="file" id="source" accept=".mp4,.mp3,.pdf,.ppt,.pptx,.md" multiple hidden>
           <ul id="selected-files" class="plain-list" aria-label="Archivos seleccionados"></ul>
           <button type="submit">${portable?'Simular importación':'Procesar y guardar'}</button>
         </form><p class="configuration" id="config-copy"></p>
       </section>
-      ${portable?'':inboxSection()}
       </div>`:''}
     ${!portable&&profile.login!=='invitado'||portable&&profile.admin?driveSection():''}
     ${mockCard()}`;
@@ -185,7 +179,7 @@ function showHome(error=''){
     renderImportJobs();
     if(!portable){
       void pollImports();
-      setupInbox(()=>{void pollImports();void loadCatalogue();});
+      setupBackgroundStatus(()=>{void pollImports();void loadCatalogue();});
     }
   }
   if(!portable) bindTools(app);
@@ -454,16 +448,16 @@ function setupImport(){
   const showFiles=()=>{
     $('#selected-files').innerHTML=Object.entries(selected).map(([role,file])=>`<li>${labels[role]} · ${escapeText(file.name)} <button type="button" class="text-button" data-clear="${role}">Quitar</button></li>`).join('');
     form.querySelectorAll('[data-clear]').forEach(button=>button.onclick=()=>{
-      const role=button.dataset.clear;
-      delete selected[role];form.elements[role].value='';
-      if(role==='media') form.elements.mp3.value='';
+      delete selected[button.dataset.clear];
       showFiles();
     });
   };
   const collect=files=>{
     for(const file of files){
       const ext=file.name.toLowerCase().split('.').at(-1);
-      const role=['mp4','mp3'].includes(ext)?'media':ext==='pdf'&&!selected.questionnaire?'questionnaire':
+      // Un PDF cuyo nombre dice «diapositivas», «ppt» o «presentación» va como presentación.
+      const slides=ext==='pdf'&&/diapo|ppt|presentaci/i.test(file.name);
+      const role=['mp4','mp3'].includes(ext)?'media':ext==='pdf'&&!slides&&!selected.questionnaire?'questionnaire':
         ['pdf','ppt','pptx'].includes(ext)?'presentation':ext==='md'?'transcript':'';
       if(!role){notice('Elige MP4, MP3, PDF, PPT, PPTX o MD.');continue;}
       selected[role]=file;
@@ -477,14 +471,6 @@ function setupImport(){
     drop.classList.toggle('dragging',event==='dragenter'||event==='dragover');
     if(event==='drop') collect(e.dataTransfer.files);
   });
-  for(const field of [...Object.keys(labels),'mp3']) form.elements[field].onchange=event=>{
-    const role=field==='mp3'?'media':field;
-    if(event.target.files[0]){
-      selected[role]=event.target.files[0];
-      if(role==='media') form.elements[field==='mp3'?'media':'mp3'].value='';
-    }else if(role!=='media'||(!form.elements.media.value&&!form.elements.mp3.value)) delete selected[role];
-    showFiles();
-  };
   form.onsubmit=event=>{
     event.preventDefault();
     const {title,group,fecha,tema}=form.elements;

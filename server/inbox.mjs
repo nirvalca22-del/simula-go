@@ -10,15 +10,16 @@ import {join,extname,basename} from 'node:path';
 import {categories} from '../public/categories.js';
 
 const MEDIA=['.mp4','.mp3'],DOCS=['.pdf'],TRANSCRIPTS=['.md'];
+const QUESTIONNAIRE=/sin\s*marcar|cuestionario|preguntas|en blanco/i;
 export const INBOX_FOLDER='Bandeja';
 const DONE='Procesados',FAILED='Con errores';
 
 // Fecha contenida en el nombre, como «2024-02-20», o null.
 export function dateKey(name){
   const text=basename(name,extname(name));
-  let match=text.match(/(?:^|\D)(20\d{2})[._\-/](\d{1,2})[._\-/](\d{1,2})(?:\D|$)/);
+  let match=text.match(/(?:^|\D)(20\d{2})\s*[._\-/]\s*(\d{1,2})\s*[._\-/]\s*(\d{1,2})(?:\D|$)/);
   if(match) return valid(match[1],match[2],match[3]);
-  match=text.match(/(?:^|\D)(\d{1,2})[._\-/](\d{1,2})[._\-/](\d{4}|\d{2})(?:\D|$)/);
+  match=text.match(/(?:^|\D)(\d{1,2})\s*[._\-/]\s*(\d{1,2})\s*[._\-/]\s*(\d{4}|\d{2})(?:\D|$)/);
   if(match) return valid(match[3].length===2?'20'+match[3]:match[3],match[2],match[1]);
   return null;
 }
@@ -46,8 +47,14 @@ export function pairFiles(names){
   const build=(list,date)=>{
     const byKind={media:[],questionnaire:[],transcript:[]};
     for(const name of list) byKind[kind(name)].push(name);
+    // Dos PDF: el «sin marcar» / «cuestionario» / «preguntas» es el cuestionario y el otro, las diapositivas.
+    let presentation=null;
+    if(byKind.questionnaire.length===2){
+      const blank=byKind.questionnaire.filter(name=>QUESTIONNAIRE.test(name));
+      if(blank.length===1){presentation=byKind.questionnaire.find(name=>name!==blank[0]);byKind.questionnaire=blank;}
+    }
     if(byKind.media.length===1&&byKind.questionnaire.length===1&&byKind.transcript.length<=1){
-      pairs.push({media:byKind.media[0],questionnaire:byKind.questionnaire[0],transcript:byKind.transcript[0]||null,date});
+      pairs.push({media:byKind.media[0],questionnaire:byKind.questionnaire[0],presentation,transcript:byKind.transcript[0]||null,date});
     }else waiting.push(...list);
   };
   for(const [date,list] of groups) build(list,date);
@@ -59,6 +66,8 @@ export function pairFiles(names){
   return {pairs,waiting:waiting.sort()};
 }
 
+// Título del simulacro: el nombre de las diapositivas o del cuestionario (si no es el «sin marcar»); si no, el del audio.
+export const pairTitle=pair=>titleFrom(pair.presentation||(QUESTIONNAIRE.test(pair.questionnaire)?pair.media:pair.questionnaire));
 export function titleFrom(name){
   return basename(name,extname(name)).replace(/[_]+/g,' ').replace(/\s+/g,' ').trim().slice(0,180)||'Simulacro importado';
 }
@@ -108,12 +117,13 @@ export function createInbox({root,intake,interval=20000,settle=15000,enabled=tru
       const {pairs,waiting:loose}=pairFiles(names);
       pending.push(...loose.map(name=>(label?label+'/':'')+name));
       for(const pair of pairs){
-        const parts=[pair.media,pair.questionnaire,pair.transcript].filter(Boolean);
+        const parts=[pair.media,pair.questionnaire,pair.presentation,pair.transcript].filter(Boolean);
         const states=await Promise.all(parts.map(name=>ready(join(folder,name))));
         if(states.includes(false)){pending.push(...parts.map(name=>(label?label+'/':'')+name+' (copiándose)'));continue;}
-        const title=titleFrom(pair.questionnaire);
+        const title=pairTitle(pair);
         try{
           await intake({group,title,date:pair.date,files:{media:join(folder,pair.media),questionnaire:join(folder,pair.questionnaire),
+            ...(pair.presentation?{presentation:join(folder,pair.presentation)}:{}),
             ...(pair.transcript?{transcript:join(folder,pair.transcript)}:{})}});
           for(const name of parts) await move(folder,name,DONE);
           log('Importación iniciada: '+title+' ('+categories[group]+').');

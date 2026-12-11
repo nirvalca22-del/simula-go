@@ -25,7 +25,7 @@ export function inferMeta(title=''){
   const text=String(title).replace(/_+/g,' ');
   let fecha='';
   // También «(20.02.24)» o «20-02-24»: año de dos cifras → 20AA.
-  const dmy=text.match(/\b(\d{1,2})[\/.\-_](\d{1,2})[\/.\-_](\d{4}|\d{2})\b/);
+  const dmy=text.match(/\b(\d{1,2})\s*[\/.\-_]\s*(\d{1,2})\s*[\/.\-_]\s*(\d{4}|\d{2})\b/);
   if(dmy&&dmy[3].length===2) dmy[3]='20'+dmy[3];
   const ymd=text.match(/\b(\d{4})[\/.\-](\d{1,2})[\/.\-](\d{1,2})\b/);
   if(ymd) fecha=ymd[1]+'-'+ymd[2].padStart(2,'0')+'-'+ymd[3].padStart(2,'0');

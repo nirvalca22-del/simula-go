@@ -30,7 +30,7 @@ const assets=new Set(['index.html','style.css','app.js','audio.js','quiz.js','de
 const jobPath=/^\/api\/jobs\/([\da-f-]{36})(?:\/(media|questionnaire|presentation|transcript|start))?$/i;
 const examPath=/^\/api\/exams\/([\da-f-]{36})(?:\/(audio|transcripcion|progreso|reprocesar|extracto|revision)(?:\/(ranking|\d{1,3}))?)?$/i;
 const formats={media:['.mp4','.mp3'],questionnaire:['.pdf'],presentation:['.ppt','.pptx','.pdf'],transcript:['.md']};
-const appVersion='2.8.0';
+const appVersion='2.9.0';
 const dataFolder=fileURLToPath(new URL('../data',import.meta.url));
 
 async function payload(req){
@@ -213,12 +213,12 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
     return id;
   }
   const inbox=createInbox({root:repository.root,intake:intakeInbox,
-    enabled:env.SIMULAGO_INBOX==='on'||(env.SIMULAGO_INBOX!=='off'&&Boolean(env.SAA_INSTANCE)),
+    enabled:env.SIMULAGO_INBOX==='on',
     interval:limits(env.SIMULAGO_INBOX_SECONDS,20,1,3600)*1000,settle:limits(env.SIMULAGO_INBOX_SETTLE,15,0,600)*1000});
   // 2 · Importación nocturna desde «PARA IMPORTAR» en Drive (ventana y cupo configurables).
   const [fromHour,toHour]=(/^(\d{1,2})-(\d{1,2})$/.exec(env.SIMULAGO_DRIVE_WINDOW||'')||[0,2,8]).slice(1).map(Number);
-  const driveImport=createDriveImport({drive,inbox,root:repository.root,
-    enabled:inbox.status().enabled&&typeof drive.importFiles==='function'&&env.SIMULAGO_DRIVE_IMPORT!=='off',
+  const driveImport=createDriveImport({drive,intake:intakeInbox,root:repository.root,
+    enabled:(Boolean(env.SAA_INSTANCE)||env.SIMULAGO_DRIVE_IMPORT==='on')&&typeof drive.importFiles==='function'&&env.SIMULAGO_DRIVE_IMPORT!=='off',
     perDay:limits(env.SIMULAGO_DRIVE_PER_DAY,4,1,20),fromHour:Math.min(fromHour,23),toHour:Math.min(Math.max(toHour,fromHour+1),24),
     interval:limits(env.SIMULAGO_DRIVE_MINUTES,10,1,240)*60000});
   async function membersProgress(rows){
@@ -414,21 +414,25 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
     }
     if(url.pathname==='/api/bandeja'&&req.method==='GET'){
       authenticated(true);
-      return json(res,200,{...inbox.status(),drive:await driveImport.status()});
+      return json(res,200,inbox.status());
     }
-    if(url.pathname==='/api/bandeja/drive'&&req.method==='POST'){
+    // 2 · «SIMULA-GO/PARA IMPORTAR»: estado y avance en segundo plano; POST revisa ahora sin esperar.
+    if(url.pathname==='/api/importacion'&&req.method==='GET'){
       authenticated(true);
-      if(!(await driveImport.status()).enabled) throw new JobError('La importación desde Drive solo funciona en la aplicación de escritorio del creador.',409);
+      return json(res,200,{drive:await driveImport.status(),jobs:[...jobs.values()].filter(job=>['queued','working'].includes(job.state)).map(statusOf)});
+    }
+    if(url.pathname==='/api/importacion'&&req.method==='POST'){
+      authenticated(true);
+      if(!(await driveImport.status()).enabled) throw new JobError('La importación desde Drive funciona en la aplicación de escritorio del creador.',409);
       if(await drive.role?.()!=='creador') throw new JobError('Vincula Google Drive como creador para usar la carpeta PARA IMPORTAR.',409);
-      const result=await driveImport.check({force:true});
-      if(result.error) throw new JobError(result.error,503);
-      return json(res,200,{...inbox.status(),drive:result});
+      void driveImport.check({force:true});
+      return json(res,202,{drive:await driveImport.status()});
     }
     if(url.pathname==='/api/bandeja'&&req.method==='POST'){
       authenticated(true);
       if(!inbox.status().enabled) throw new JobError('La bandeja automática solo está activa en la aplicación de escritorio.',409);
       await inbox.scan();
-      return json(res,200,{...inbox.status(),drive:await driveImport.status()});
+      return json(res,200,inbox.status());
     }
     if(url.pathname==='/api/repaso'&&req.method==='GET'){
       const user=authenticated();

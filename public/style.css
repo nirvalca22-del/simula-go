@@ -150,7 +150,7 @@ dialog p{margin:.55rem 0 1.1rem;color:var(--muted)}
 .catalogue-card h2{display:flex;align-items:center;gap:.45rem;font-size:1.12rem}
 .catalogue-card .check{display:inline-flex;align-items:center;padding:.16rem;color:var(--good);background:var(--mint-wash);border-radius:50%}
 .catalogue-empty{padding:.8rem 0}
-.workspace-admin{margin-top:1.25rem;align-items:start}
+.workspace-admin{margin-top:1.25rem;align-items:start;grid-template-columns:1fr}
 .drive-tools .actions{margin-top:.85rem}
 .rank{padding:1.15rem 1.4rem;margin-top:1rem}
 .rank h2{font-size:1.2rem}
@@ -279,3 +279,15 @@ details.rank summary{cursor:pointer}
 
 .drive-import{border-top:1px solid var(--line,#2a3140);margin-top:1rem;padding-top:1rem}
 .drive-import h3{margin:0 0 .4rem;font-size:1rem}
+
+.icon-only{display:inline-flex;align-items:center;justify-content:center;gap:.25rem;min-width:2.6rem;padding:.55rem .7rem;position:relative}
+.drive-sync{margin-right:.5rem}
+.drive-sync .count{position:absolute;top:-.4rem;right:-.4rem;min-width:1.2rem;height:1.2rem;border-radius:999px;font-size:.72rem;
+  line-height:1.2rem;text-align:center;background:var(--accent,#7ee2b8);color:#0b1210;font-weight:700}
+.drive-sync.spinning svg{animation:sg-spin 1s linear infinite}
+@keyframes sg-spin{to{transform:rotate(360deg)}}
+.bg-status{position:fixed;right:1rem;bottom:1rem;z-index:50;width:min(22rem,calc(100vw - 2rem));padding:.8rem 1rem;border-radius:14px;
+  background:var(--panel,#171c24);border:1px solid var(--line,#2a3140);box-shadow:0 10px 30px rgba(0,0,0,.35);font-size:.9rem;display:grid;gap:.5rem}
+.bg-status p{margin:0;display:flex;gap:.4rem;align-items:center}
+.bg-job{display:grid;gap:.2rem}.bg-job span{font-weight:600}.bg-job progress{width:100%}.bg-job small{color:var(--muted,#9aa4b2)}
+.heading-actions{display:flex;align-items:center;gap:.5rem}.drive-sync{margin-right:0}

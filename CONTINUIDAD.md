@@ -1,4 +1,15 @@
-# Continuidad de SIMULA-GO 2.8.0
+# Continuidad de SIMULA-GO 2.9.0
+
+## Cambios de 2.9.0
+
+- `drive.mjs`: sincroniza 4 s después de iniciar; `importTree` crea `SIMULA-GO/PARA IMPORTAR/<tipo>`; `importFiles` lee esa carpeta y
+  cualquier otra «PARA IMPORTAR» del creador.
+- `drive-import.mjs`: ya no usa la Bandeja; descarga a `.drive-descargas/` y llama a `intake` (cola de trabajos). Estado con
+  `activity` y `events`. Rutas `GET/POST /api/importacion` (POST responde 202 y trabaja en segundo plano).
+- `inbox.mjs`: dos PDF por fecha (cuestionario «sin marcar» + presentación), fechas con espacios, `pairTitle`. La Bandeja local
+  solo se activa con `SIMULAGO_INBOX=on`.
+- `public/insights.js`: `driveImportButton` y `setupBackgroundStatus` (aviso flotante). Se retiraron `inboxSection/setupInbox`.
+- `public/app.js`: se quitaron los campos de archivo individuales del formulario de importación.
 
 ## Cambios de 2.8.0
 

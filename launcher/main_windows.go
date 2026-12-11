@@ -25,7 +25,7 @@ import (
 //go:embed payload/* assets/*
 var assets embed.FS
 
-const release = "2.8.0"
+const release = "2.9.0"
 const title = "SIMULA-GO"
 const noWindow = 0x08000000
 

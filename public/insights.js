@@ -169,67 +169,58 @@ export async function showQuality(){
 }
 
 // 1 · Bandeja automática (panel del creador en el inicio) ----------------------------
-export function inboxSection(){
-  return `<section class="surface flow inbox-panel" id="inbox-panel"><h2>Bandeja automática</h2>
-    <p class="configuration" id="inbox-status">Comprobando la bandeja…</p>
-    <ul class="plain-list" id="inbox-waiting"></ul><ul class="plain-list inbox-events" id="inbox-events"></ul>
-    <div class="actions"><button class="secondary" type="button" id="inbox-scan">Revisar ahora</button>
-      <button class="secondary" type="button" id="inbox-copy">Copiar ruta de la carpeta</button></div>
-    <div class="drive-import" id="drive-import" hidden><h3>Carpeta «PARA IMPORTAR» de Google Drive</h3>
-      <p class="configuration" id="drive-import-status"></p>
-      <div class="actions"><a class="secondary button" id="drive-import-open" target="_blank" rel="noopener" hidden>Abrir carpeta en Drive</a>
-        <button class="secondary" type="button" id="drive-import-now">Traer ahora</button></div></div></section>`;
+// 2 · «SIMULA-GO/PARA IMPORTAR» en Drive: un solo ícono de actualizar y un aviso flotante del avance.
+export function driveImportButton(){
+  return `<button class="secondary icon-only drive-sync" type="button" id="drive-import" hidden
+    aria-label="Traer ahora de Drive (SIMULA-GO/PARA IMPORTAR)">${ctx.icon('refresh',19)}<span class="count" hidden></span></button>`;
 }
-let inboxTimer;
-export function setupInbox(onActivity){
-  clearInterval(inboxTimer);
-  const panel=ctx.app.querySelector('#inbox-panel');
-  if(!panel) return;
-  let lastEvent='';
-  const render=data=>{
-    const status=panel.querySelector('#inbox-status');
-    if(!status) return;
-    status.innerHTML=data.enabled?`Deja el MP4 y el PDF del día en <code>${esc(data.folder)}</code>. Para otros tipos usa sus carpetas: ${data.folders.map(folder=>esc(folder.label)).join(', ')}. Si dejas varias clases a la vez, pon la fecha en los nombres (por ejemplo 20.02.24).`:
-      'La bandeja automática funciona en la aplicación de escritorio del creador.';
-    panel.querySelector('#inbox-scan').hidden=!data.enabled;
-    panel.querySelector('#inbox-waiting').innerHTML=data.waiting.map(name=>`<li>En espera · ${esc(name)}</li>`).join('');
-    panel.querySelector('#inbox-events').innerHTML=data.events.slice(0,5).map(event=>`<li class="${event.level==='error'?'danger-text':''}">${new Date(event.at).toLocaleString('es-PE')} · ${esc(event.text)}</li>`).join('');
-    if(data.events[0]?.at&&data.events[0].at!==lastEvent){
-      if(lastEvent) onActivity?.();
-      lastEvent=data.events[0].at;
+let bgTimer,bgActive=false,bgSeen='',bgJobs=0;
+export function setupBackgroundStatus(onActivity){
+  let toast=document.querySelector('#bg-status');
+  if(!toast){
+    toast=document.createElement('aside');
+    toast.id='bg-status';toast.className='bg-status';toast.setAttribute('role','status');toast.hidden=true;
+    document.body.append(toast);
+  }
+  const render=({drive,jobs})=>{
+    const button=document.querySelector('#drive-import');
+    const working=drive.activity?.phase&&drive.activity.phase!=='idle';
+    if(button){
+      button.hidden=!drive.enabled;
+      button.classList.toggle('spinning',Boolean(working));
+      const count=button.querySelector('.count');
+      count.hidden=!drive.pending;count.textContent=drive.pending||'';
+      button.title=drive.pending===null?'Vincula Google Drive para usar SIMULA-GO/PARA IMPORTAR':
+        'SIMULA-GO/PARA IMPORTAR · '+(drive.pending?drive.pending+' por importar':'sin pendientes')+
+        ' · hoy '+drive.today+' de '+drive.perDay+' · automático '+drive.window+(drive.error?' · '+drive.error:'');
     }
-    const remote=data.drive,box=panel.querySelector('#drive-import');
-    box.hidden=!remote?.enabled;
-    if(remote?.enabled){
-      const waiting=remote.pending===null?'Vincula Google Drive en el inicio para revisar la carpeta.':
-        remote.pending?remote.pending+(remote.pending===1?' simulacro espera':' simulacros esperan')+' en Drive.':'No hay simulacros nuevos en Drive.';
-      panel.querySelector('#drive-import-status').innerHTML=`Sube a Drive el MP4 y el PDF con la misma fecha en el nombre (sueltos: Simulacro del día; o en subcarpetas con el nombre del tipo).
-        Entre las ${esc(remote.window.replace('–',' y las '))} SIMULA-GO descarga hasta ${remote.perDay} por día y los importa solo; la PC debe estar encendida con SIMULA-GO abierto.
-        <br><strong>${esc(waiting)}</strong> Hoy: ${remote.today} de ${remote.perDay}.${remote.error?` <span class="danger-text">${esc(remote.error)}</span>`:''}`;
-      const open=panel.querySelector('#drive-import-open');
-      open.hidden=!remote.url;
-      if(remote.url) open.href=remote.url;
-    }
-    panel.querySelector('#inbox-copy').onclick=async()=>{
-      try{await navigator.clipboard.writeText(data.folder);ctx.notice('Ruta copiada. Pégala en el Explorador de archivos.');}
-      catch{ctx.notice('Ruta de la bandeja: '+data.folder);}
-    };
+    const lines=[];
+    if(drive.activity?.phase==='revisando') lines.push(`<p>${ctx.icon('refresh',16)} Revisando Drive…</p>`);
+    if(drive.activity?.phase==='descargando') lines.push(`<p>${ctx.icon('download',16)} Descargando «${esc(drive.activity.title)}» (${drive.activity.index} de ${drive.activity.total})</p>`);
+    for(const job of jobs) lines.push(`<div class="bg-job"><span>${esc(job.title)}</span><progress max="100" value="${Number(job.percent)||0}"></progress><small>${Number(job.percent)||0}% · ${esc(job.detail||'En cola')}</small></div>`);
+    const last=drive.events?.[0];
+    if(last&&last.at!==bgSeen&&Date.now()-Date.parse(last.at)<60000) lines.push(`<p class="${last.level==='error'?'danger-text':''}">${esc(last.text)}</p>`);
+    toast.innerHTML=lines.join('');
+    toast.hidden=!lines.length;
+    if(jobs.length<bgJobs||(last&&last.at!==bgSeen&&bgSeen)) onActivity?.();
+    if(last) bgSeen=last.at;
+    bgJobs=jobs.length;
+    bgActive=Boolean(working||jobs.length);
   };
-  const refresh=async(method='GET')=>{
-    try{render(await ctx.request('/api/bandeja',{method}));}
-    catch(error){const status=panel.querySelector('#inbox-status');if(status) status.textContent=error.message;}
+  const tick=async()=>{
+    clearTimeout(bgTimer);
+    try{render(await ctx.request('/api/importacion'));}
+    catch{toast.hidden=true;return;}
+    bgTimer=setTimeout(tick,bgActive?3000:15000);
   };
-  panel.querySelector('#inbox-scan').onclick=()=>void refresh('POST');
-  panel.querySelector('#drive-import-now').onclick=async event=>{
-    const button=event.currentTarget;
-    button.disabled=true;
-    ctx.notice('Revisando la carpeta PARA IMPORTAR de Drive…');
-    try{render(await ctx.request('/api/bandeja/drive',{method:'POST'}));ctx.notice('Carpeta de Drive revisada. Lo descargado aparece en la bandeja.');}
-    catch(error){ctx.notice(error.message);}
-    finally{button.disabled=false;}
+  const button=document.querySelector('#drive-import');
+  if(button) button.onclick=async()=>{
+    button.classList.add('spinning');
+    try{await ctx.request('/api/importacion',{method:'POST'});}
+    catch(error){button.classList.remove('spinning');ctx.notice(error.message);return;}
+    setTimeout(tick,1200);
   };
-  void refresh();
-  inboxTimer=setInterval(()=>{if(!panel.isConnected){clearInterval(inboxTimer);return;}void refresh();},20000);
+  void tick();
 }
 
 // 7 · Avisos de simulacros nuevos ----------------------------------------------------

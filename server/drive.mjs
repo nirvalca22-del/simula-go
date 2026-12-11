@@ -18,6 +18,7 @@ import {pipeline} from 'node:stream/promises';
 import {join} from 'node:path';
 import {profiles,validId,userFile,recordFiles,readJson,atomicJson,version} from './repository.mjs';
 import {JobError} from './schema.mjs';
+import {categories} from '../public/categories.js';
 
 const account=profiles[0].login;
 const folderMime='application/vnd.google-apps.folder';
@@ -369,11 +370,21 @@ export function createDrive(env,repo,{request=fetch,interval=10*60*1000}={}){
     }
   }
 
-  // 2 · Carpeta «PARA IMPORTAR» del creador: lista sus archivos (sueltos y en subcarpetas por tipo).
-  // Los archivos subidos desde la web solo pueden leerse (drive.readonly): SIMULA-GO no los mueve ni borra.
+  // 2 · Carpeta «SIMULA-GO/PARA IMPORTAR» del creador, con una subcarpeta por tipo de simulacro.
+  // La crea la propia app (drive.file); lo que el creador sube desde la web se lee con drive.readonly.
+  // SIMULA-GO no mueve ni borra esos archivos: recuerda cuáles ya importó.
+  async function importTree(root){
+    const folder=await ensureFolder(root,IMPORT_FOLDER,await listing(root),{simulago:'importar'});
+    const children=await listing(folder);
+    for(const label of Object.values(categories)) await ensureFolder(folder,label,children);
+    return folder;
+  }
   async function importFiles(){
     const linked=await link();
     if(linked?.role!=='creador') return null;
+    const root=await ensureFolder('root',ROOT,await listing('root'),{simulago:'raiz'});
+    folderId=root;
+    const folder=await importTree(root);
     const fields='nextPageToken,files(id,name,mimeType,size,modifiedTime)';
     async function query(q){
       const entries=[];
@@ -387,20 +398,18 @@ export function createDrive(env,repo,{request=fetch,interval=10*60*1000}={}){
       }while(page);
       return entries;
     }
-    let folder=(await query('name = '+quote(IMPORT_FOLDER)+" and mimeType = '"+folderMime+"' and 'me' in owners and trashed = false"))[0];
-    if(!folder){
-      folder=await (await call(base+'/files?fields=id,name',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({name:IMPORT_FOLDER,mimeType:folderMime,parents:['root']})})).json();
-    }
-    const files=[];
-    const top=await query(quote(folder.id)+' in parents and trashed = false');
-    for(const item of top){
-      if(item.mimeType!==folderMime){files.push({...item,folder:null});continue;}
-      for(const child of await query(quote(item.id)+' in parents and trashed = false')){
-        if(child.mimeType!==folderMime) files.push({...child,folder:item.name});
+    // También se leen otras carpetas «PARA IMPORTAR» del creador (por ejemplo, una creada a mano en Mi unidad).
+    const others=(await query('name = '+quote(IMPORT_FOLDER)+" and mimeType = '"+folderMime+"' and 'me' in owners and trashed = false"))
+      .map(item=>item.id).filter(id=>id!==folder);
+    const files=[],seen=new Set();
+    const add=(item,parent)=>{if(item.mimeType!==folderMime&&!seen.has(item.id)){seen.add(item.id);files.push({...item,folder:parent});}};
+    for(const source of [folder,...others]){
+      for(const item of await query(quote(source)+' in parents and trashed = false')){
+        if(item.mimeType!==folderMime){add(item,null);continue;}
+        for(const child of await query(quote(item.id)+' in parents and trashed = false')) add(child,item.name);
       }
     }
-    return {folderId:folder.id,url:'https://drive.google.com/drive/folders/'+folder.id,files};
+    return {folderId:folder,url:'https://drive.google.com/drive/folders/'+folder,files};
   }
   const fetchFile=(id,path)=>download({id},path,3*60*60*1000);
 
@@ -410,6 +419,7 @@ export function createDrive(env,repo,{request=fetch,interval=10*60*1000}={}){
     const rootChildren=await listing(root);
     const exams=await ensureFolder(root,'Simulacros',rootChildren,{simulago:'simulacros'});
     const users=await ensureFolder(root,'Usuarios',rootChildren,{simulago:'usuarios'});
+    await importTree(root);
     await syncExams(exams,{publish:true});
     const subfolders=await listing(users);
     const shared=new Set(linked.shared||[]);
@@ -461,10 +471,14 @@ export function createDrive(env,repo,{request=fetch,interval=10*60*1000}={}){
     scheduled.unref?.();
   }
   // Sincronización periódica: los alumnos reciben los simulacros nuevos y el creador los avances.
+  // Al abrir SIMULA-GO se sincroniza enseguida (y crea la carpeta SIMULA-GO en el Drive del creador).
+  let first;
   if(interval>0){
+    first=setTimeout(()=>void link().then(linked=>linked&&sync()).catch(()=>{}),4000);
+    first.unref?.();
     timer=setInterval(()=>void link().then(linked=>linked&&sync()).catch(()=>{}),interval);
     timer.unref?.();
   }
-  function close(){clearTimeout(scheduled);clearInterval(timer);}
+  function close(){clearTimeout(scheduled);clearTimeout(first);clearInterval(timer);}
   return {authorize,finish,status,sync,schedule,close,configure,disconnect,readOnly,role,invitationFor,sharedLogins,revoke,importFiles,fetchFile,onSynced:callback=>{notify=callback;}};
 }
