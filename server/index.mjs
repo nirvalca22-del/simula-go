@@ -13,6 +13,7 @@ import {processClass} from './pipeline.mjs';
 import {createRepository,validId,recordFiles,readJson,atomicJson,profiles,useProfiles,saveProfiles,newStudent} from './repository.mjs';
 import {qualityReport,mistakeDeck,topicStats,groupRanking} from './insights.mjs';
 import {createInbox} from './inbox.mjs';
+import {createDriveImport} from './drive-import.mjs';
 import {createAccounts} from './accounts.mjs';
 import {createDrive,readInvitation} from './drive.mjs';
 import {categories} from '../public/categories.js';
@@ -29,7 +30,7 @@ const assets=new Set(['index.html','style.css','app.js','audio.js','quiz.js','de
 const jobPath=/^\/api\/jobs\/([\da-f-]{36})(?:\/(media|questionnaire|presentation|transcript|start))?$/i;
 const examPath=/^\/api\/exams\/([\da-f-]{36})(?:\/(audio|transcripcion|progreso|reprocesar|extracto|revision)(?:\/(ranking|\d{1,3}))?)?$/i;
 const formats={media:['.mp4','.mp3'],questionnaire:['.pdf'],presentation:['.ppt','.pptx','.pdf'],transcript:['.md']};
-const appVersion='2.7.0';
+const appVersion='2.8.0';
 const dataFolder=fileURLToPath(new URL('../data',import.meta.url));
 
 async function payload(req){
@@ -129,7 +130,7 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
   function repairJob(row,{jobId,dir,onlySaved=false,supplied=null,suppliedMedia=null,paths={}}){
     const folder=repository.examDir(row.id);
     const slide=row.assets.find(key=>['pdfSlides','pptSlides','pptxSlides'].includes(key));
-    return {id:jobId,dir,repairId:row.id,existing:row.exam,onlySaved,title:row.exam.titulo_simulacro,
+    return {id:jobId,dir,repairId:row.id,existing:{...row.exam,sources:row.sources||{}},onlySaved,title:row.exam.titulo_simulacro,
       paths:{media:row.assets.includes('audio')?join(folder,recordFiles.audio):null,presentation:slide?join(folder,recordFiles[slide]):null,
         transcript:!supplied&&row.assets.includes('inputTranscript')?join(folder,recordFiles.inputTranscript):null,...paths},
       accepted:{...(supplied?{transcript:supplied}:{}),...(suppliedMedia?{media:suppliedMedia}:{})},
@@ -214,6 +215,12 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
   const inbox=createInbox({root:repository.root,intake:intakeInbox,
     enabled:env.SIMULAGO_INBOX==='on'||(env.SIMULAGO_INBOX!=='off'&&Boolean(env.SAA_INSTANCE)),
     interval:limits(env.SIMULAGO_INBOX_SECONDS,20,1,3600)*1000,settle:limits(env.SIMULAGO_INBOX_SETTLE,15,0,600)*1000});
+  // 2 · Importación nocturna desde «PARA IMPORTAR» en Drive (ventana y cupo configurables).
+  const [fromHour,toHour]=(/^(\d{1,2})-(\d{1,2})$/.exec(env.SIMULAGO_DRIVE_WINDOW||'')||[0,2,8]).slice(1).map(Number);
+  const driveImport=createDriveImport({drive,inbox,root:repository.root,
+    enabled:inbox.status().enabled&&typeof drive.importFiles==='function'&&env.SIMULAGO_DRIVE_IMPORT!=='off',
+    perDay:limits(env.SIMULAGO_DRIVE_PER_DAY,4,1,20),fromHour:Math.min(fromHour,23),toHour:Math.min(Math.max(toHour,fromHour+1),24),
+    interval:limits(env.SIMULAGO_DRIVE_MINUTES,10,1,240)*60000});
   async function membersProgress(rows){
     const people=profiles.filter(person=>person.login!=='invitado');
     return Promise.all(people.map(async person=>({profile:person,progress:await repository.progressMap(person,rows)})));
@@ -407,13 +414,21 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
     }
     if(url.pathname==='/api/bandeja'&&req.method==='GET'){
       authenticated(true);
-      return json(res,200,inbox.status());
+      return json(res,200,{...inbox.status(),drive:await driveImport.status()});
+    }
+    if(url.pathname==='/api/bandeja/drive'&&req.method==='POST'){
+      authenticated(true);
+      if(!(await driveImport.status()).enabled) throw new JobError('La importación desde Drive solo funciona en la aplicación de escritorio del creador.',409);
+      if(await drive.role?.()!=='creador') throw new JobError('Vincula Google Drive como creador para usar la carpeta PARA IMPORTAR.',409);
+      const result=await driveImport.check({force:true});
+      if(result.error) throw new JobError(result.error,503);
+      return json(res,200,{...inbox.status(),drive:result});
     }
     if(url.pathname==='/api/bandeja'&&req.method==='POST'){
       authenticated(true);
       if(!inbox.status().enabled) throw new JobError('La bandeja automática solo está activa en la aplicación de escritorio.',409);
       await inbox.scan();
-      return json(res,200,inbox.status());
+      return json(res,200,{...inbox.status(),drive:await driveImport.status()});
     }
     if(url.pathname==='/api/repaso'&&req.method==='GET'){
       const user=authenticated();
@@ -633,13 +648,14 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
     json(res,error.status||500,{error:error instanceof JobError?error.message:'No se pudo completar la solicitud.'});
   }));
   server.requestTimeout=20*60*1000;
-  server.on('listening',()=>{void resumeJobs();inbox.start();});
+  server.on('listening',()=>{void resumeJobs();inbox.start();driveImport.start();});
   server.inbox=inbox;
   const close=server.close.bind(server);
   server.close=(callback)=>{live.close();return close(callback);};
   server.on('close',()=>{
     clearInterval(sweep);
     inbox.stop();
+    driveImport.stop();
     live.close();
     drive.close();
     for(const job of jobs.values()){

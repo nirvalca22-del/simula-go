@@ -1,6 +1,22 @@
-# SIMULA-GO 2.7.0
+# SIMULA-GO 2.8.0
 
 Aplicación web independiente. Importa una clase, reconstruye un cuestionario interactivo, conserva el avance por usuario y reproduce la voz original al revisar las respuestas.
+
+## Novedades de 2.8.0 · Correcciones de uso real
+
+- **Alternativas limpias.** Cuando el PDF o la presentación trae el sustento debajo de la última alternativa
+  («Ley cierta. DERIVACIONES DEL PRINCIPIO DE LEGALIDAD…»), ese texto ya no se pega a la alternativa: se muestra aparte como
+  *Sustento de la diapositiva*. Los simulacros ya importados se corrigen solos al abrirlos.
+- **Carpeta «PARA IMPORTAR» en Google Drive (creador).** Sube a esa carpeta de tu Drive los MP4 y PDF con la misma fecha en el
+  nombre (sueltos: Simulacro del día; en subcarpetas con el nombre del tipo para los demás). Entre las 02:00 y las 08:00
+  SIMULA-GO descarga hasta 4 por día a la Bandeja y los importa solo. Si la carpeta está vacía, todo sigue manual.
+  El botón *Traer ahora* adelanta la descarga dentro del cupo del día.
+- **Segunda revisión minuciosa.** *Volver a analizar las fuentes* busca lo que falta entre las preguntas vecinas ya vinculadas
+  (texto, audio y clave dicha por la docente). Con `ANTHROPIC_API_KEY` en `.env` además trabaja un agente con herramientas
+  (búsqueda en la clase, lectura de tramos, diapositivas y sustentos) cuyos hallazgos se verifican contra la cita literal.
+  Lo completado queda marcado como *estimado* hasta que lo confirmes en *Revisar evidencia*.
+- **Clave consignada a mano.** Al revisar una respuesta, el creador puede consignar la clave correcta (A, B, C o D). La nota
+  se recalcula para todos, también para quien ya respondió.
 
 ## Novedades de 2.7.0 · Alumnos desde la app
 
@@ -60,7 +76,7 @@ Probado con el caso real del 20/02/2024 (MP4 de 1 h 48 min + PDF de 20 preguntas
 
 ## Instalar y conectar
 
-1. **Windows de 64 bits.** Abre `SIMULA-GO_2-7-0_Instalar_Windows_x64.exe`. Crea el acceso directo **SIMULA-GO** con el cuervo verde y abre la aplicación en tu navegador. La edición distribuida lleva el motor Node.js incluido. La instalación es por usuario.
+1. **Windows de 64 bits.** Abre `SIMULA-GO_2-8-0_Instalar_Windows_x64.exe`. Crea el acceso directo **SIMULA-GO** con el cuervo verde y abre la aplicación en tu navegador. La edición distribuida lleva el motor Node.js incluido. La instalación es por usuario.
 2. **Android.** Instala `SIMULA-GO_Android.apk`. Si Android pide autorización para instalar el archivo desde tu navegador o gestor de archivos, concédela para esta instalación. Acepta la solicitud de añadir el icono a la pantalla de inicio o usa **Añadir a pantalla de inicio** dentro de la aplicación.
 3. **Conectar el celular.** En la PC inicia sesión y abre **Conectar celular**. Escribe en Android la dirección que muestra, por ejemplo `http://192.168.1.30:4173`. Cuando cambie la red o la dirección de la PC, usa **Cambiar PC**. Si Windows solicita acceso de red para el servidor, permite las redes privadas.
 4. **iPhone.** Abre esa misma dirección en Safari. En **Compartir**, selecciona **Añadir a pantalla de inicio** y activa **Abrir como app web** si aparece. El icono se añade con el nombre **SIMULA-GO**. [Guía de Apple](https://support.apple.com/es-es/guide/iphone/iphea86e5236/ios)
@@ -164,7 +180,7 @@ La demo HTML abre el repositorio con el perfil de prueba **Creador**. Puedes cam
 
 Pulsa **Cargar datos de prueba** para responder tres preguntas ya preparadas, sin consumir servicios externos. La voz proviene de la clase de Especialidad Penal del 21/01/2025. Los números de pregunta corresponden a esa clase. El ranking de la demo usa participantes de ejemplo.
 
-Ejecuta `npm test` con FFmpeg disponible (65 pruebas en 2.7.0). Las pruebas cubren la sesión y permisos, el flujo MP4 y MP3, la conservación del cuestionario, las notas, los recortes, los cambios en vivo entre sesiones y las operaciones de respaldo con respuestas simuladas de Google Drive.
+Ejecuta `npm test` con FFmpeg disponible (72 pruebas en 2.8.0). Las pruebas cubren la sesión y permisos, el flujo MP4 y MP3, la conservación del cuestionario, las notas, los recortes, los cambios en vivo entre sesiones y las operaciones de respaldo con respuestas simuladas de Google Drive.
 
 ## Compilar los instaladores
 

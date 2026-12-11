@@ -1,4 +1,18 @@
-# Continuidad de SIMULA-GO 2.7.0
+# Continuidad de SIMULA-GO 2.8.0
+
+## Cambios de 2.8.0
+
+- `server/documents.mjs`: `questionsFromPdf` corta la última alternativa ante un encabezado en mayúsculas, una viñeta o una
+  página nueva y guarda el texto como `nota`; `splitTrailingNote` y `withSlideNotes` (aplicado en `rawRecord`) corrigen lo
+  ya guardado. El sustento vive en `sources[id].pdfNote`.
+- `server/second-pass.mjs`: `predictGaps` (tramo entre vecinas + clave dicha), `agentReview` (bucle de herramientas con
+  Claude vía `providers.converse`, verificación literal de citas y sin superposición de tramos) y `secondReview`.
+  Lo completado queda en `sources[id].estimated` (y `agent` con la confianza). Se ejecuta en cada importación con
+  transcripción; el agente solo al volver a analizar.
+- `server/drive-import.mjs` + `drive.importFiles/fetchFile`: carpeta «PARA IMPORTAR», ventana `SIMULAGO_DRIVE_WINDOW`
+  (2-8), cupo `SIMULAGO_DRIVE_PER_DAY` (4); estado en `DATA_DIR/drive-importacion.json`. Ruta `POST /api/bandeja/drive`.
+- `public/app.js`: `keyControl`/`bindKeyControls` (PATCH a `/revision/:id` con `keySource:'creador'`).
+- Pruebas nuevas: `test/second-pass.test.mjs`, `test/drive-import.test.mjs` (72 en total).
 
 ## Cambios de 2.7.0
 

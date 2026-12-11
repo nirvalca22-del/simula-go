@@ -271,3 +271,11 @@ details.rank summary{cursor:pointer}
 .enroll{margin-top:1rem;padding:.8rem 1rem}
 .enroll summary{cursor:pointer;font-weight:600}
 @media (max-width:640px){.student-add{grid-template-columns:1fr}}
+
+.set-key{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;margin:.6rem 0}
+.set-key span{font-size:.9rem;color:var(--muted,#9aa4b2);margin-right:.2rem}
+.set-key button{min-width:2.4rem;padding:.35rem .6rem}
+.set-key button.current{border-color:var(--accent,#7ee2b8);color:var(--accent,#7ee2b8)}
+
+.drive-import{border-top:1px solid var(--line,#2a3140);margin-top:1rem;padding-top:1rem}
+.drive-import h3{margin:0 0 .4rem;font-size:1rem}

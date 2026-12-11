@@ -25,6 +25,7 @@ const tokenEndpoint='https://oauth2.googleapis.com/token';
 const base='https://www.googleapis.com/drive/v3';
 const uploads='https://www.googleapis.com/upload/drive/v3';
 const ROOT='SIMULA-GO';
+export const IMPORT_FOLDER='PARA IMPORTAR';
 const SCOPES='openid email https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly';
 const quote=value=>"'"+String(value).replaceAll('\\','\\\\').replaceAll("'","\\'")+"'";
 const properties=entry=>entry?.appProperties||{};
@@ -97,8 +98,8 @@ export function createDrive(env,repo,{request=fetch,interval=10*60*1000}={}){
     cachedToken=null;
   }
 
-  async function safeFetch(url,options={}){
-    try{return await request(url,{...options,redirect:'error',signal:AbortSignal.timeout(180000)});}
+  async function safeFetch(url,options={},timeout=180000){
+    try{return await request(url,{...options,redirect:'error',signal:AbortSignal.timeout(timeout)});}
     catch{throw new JobError('No se pudo conectar con Google Drive. Se conserva la copia local.',503);}
   }
   async function requestToken(values){
@@ -210,9 +211,9 @@ export function createDrive(env,repo,{request=fetch,interval=10*60*1000}={}){
     return cachedToken.value;
   }
 
-  async function call(url,options={}){
+  async function call(url,options={},timeout){
     const token=await apiToken();
-    const response=await safeFetch(url,{...options,headers:{...options.headers,Authorization:'Bearer '+token}});
+    const response=await safeFetch(url,{...options,headers:{...options.headers,Authorization:'Bearer '+token}},timeout);
     if(!response.ok){
       if(response.status===401) cachedToken=null;
       await response.body?.cancel().catch(()=>{});
@@ -283,8 +284,8 @@ export function createDrive(env,repo,{request=fetch,interval=10*60*1000}={}){
   async function read(entry){
     return (await call(base+'/files/'+encodeURIComponent(entry.id)+'?alt=media')).json();
   }
-  async function download(entry,path){
-    const response=await call(base+'/files/'+encodeURIComponent(entry.id)+'?alt=media');
+  async function download(entry,path,timeout){
+    const response=await call(base+'/files/'+encodeURIComponent(entry.id)+'?alt=media',{},timeout);
     const temporary=path+'.pull-'+randomBytes(8).toString('hex');
     try{
       await pipeline(Readable.fromWeb(response.body),createWriteStream(temporary,{mode:0o600}));
@@ -368,6 +369,41 @@ export function createDrive(env,repo,{request=fetch,interval=10*60*1000}={}){
     }
   }
 
+  // 2 · Carpeta «PARA IMPORTAR» del creador: lista sus archivos (sueltos y en subcarpetas por tipo).
+  // Los archivos subidos desde la web solo pueden leerse (drive.readonly): SIMULA-GO no los mueve ni borra.
+  async function importFiles(){
+    const linked=await link();
+    if(linked?.role!=='creador') return null;
+    const fields='nextPageToken,files(id,name,mimeType,size,modifiedTime)';
+    async function query(q){
+      const entries=[];
+      let page;
+      do{
+        const parameters=new URLSearchParams({q,pageSize:'200',fields,orderBy:'modifiedTime'});
+        if(page) parameters.set('pageToken',page);
+        const result=await (await call(base+'/files?'+parameters)).json();
+        entries.push(...result.files||[]);
+        page=result.nextPageToken;
+      }while(page);
+      return entries;
+    }
+    let folder=(await query('name = '+quote(IMPORT_FOLDER)+" and mimeType = '"+folderMime+"' and 'me' in owners and trashed = false"))[0];
+    if(!folder){
+      folder=await (await call(base+'/files?fields=id,name',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({name:IMPORT_FOLDER,mimeType:folderMime,parents:['root']})})).json();
+    }
+    const files=[];
+    const top=await query(quote(folder.id)+' in parents and trashed = false');
+    for(const item of top){
+      if(item.mimeType!==folderMime){files.push({...item,folder:null});continue;}
+      for(const child of await query(quote(item.id)+' in parents and trashed = false')){
+        if(child.mimeType!==folderMime) files.push({...child,folder:item.name});
+      }
+    }
+    return {folderId:folder.id,url:'https://drive.google.com/drive/folders/'+folder.id,files};
+  }
+  const fetchFile=(id,path)=>download({id},path,3*60*60*1000);
+
   async function creatorSync(linked){
     const root=await ensureFolder('root',ROOT,await listing('root'),{simulago:'raiz'});
     folderId=root;
@@ -430,5 +466,5 @@ export function createDrive(env,repo,{request=fetch,interval=10*60*1000}={}){
     timer.unref?.();
   }
   function close(){clearTimeout(scheduled);clearInterval(timer);}
-  return {authorize,finish,status,sync,schedule,close,configure,disconnect,readOnly,role,invitationFor,sharedLogins,revoke,onSynced:callback=>{notify=callback;}};
+  return {authorize,finish,status,sync,schedule,close,configure,disconnect,readOnly,role,invitationFor,sharedLogins,revoke,importFiles,fetchFile,onSynced:callback=>{notify=callback;}};
 }

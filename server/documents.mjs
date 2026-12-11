@@ -12,6 +12,23 @@ const ignorable=/^(?:(?:página|page)(?:\s+\d+)?|\d+|www\.\S+|especialidad penal
 const questionMarker=/^(?:pregunta\s+)?(\d{1,3})(?:[.)]|\s*[–:])\s+(\S.*)$/i;
 const optionMarker=/^(?:\(([A-J])\)|([A-J])[.)])\s*(\S.*)$/i;
 const optionLetter=match=>(match?.[1]||match?.[2])?.toUpperCase();
+// Sustento de diapositiva pegado tras la última alternativa: «Ley cierta. DERIVACIONES DEL PRINCIPIO…»,
+// «…en mal estado. ADECUACIÓN SOCIAL Comprende…» o una viñeta «• …».
+const UP='A-ZÁÉÍÓÚÑÜ';
+const noteHeading=new RegExp('^(?:['+UP+']{3,}(?:\\s+['+UP+']{2,})+(?=\\s|[:.]|$)|[•●▪]\\s*\\S)','u');
+const sentenceEnd=/[.!?…)"”»]$/u;
+const notePattern=new RegExp('(?<=[.!?…)"”»])\\s+(?=['+UP+']{3,}(?:\\s+['+UP+']{2,})+(?:\\s|[:.]|$)|[•●▪]\\s*\\S)','u');
+const startsNote=(choice,line)=>Boolean(choice&&sentenceEnd.test(choice.texto.trim())&&noteHeading.test(line));
+// Separa el sustento que quedó al final de la última alternativa (también en simulacros ya guardados).
+export function splitTrailingNote(question){
+  const last=question?.alternativas?.at(-1);
+  if(!last||question.alternativas.length<4||typeof last.texto!=='string') return null;
+  const found=notePattern.exec(last.texto);
+  if(!found) return null;
+  const head=last.texto.slice(0,found.index).trim(),note=last.texto.slice(found.index).trim();
+  if(head.length<2||note.length<25) return null;
+  return {texto:head,note};
+}
 
 function nextMarker(rows,index){
   for(let i=index+1;i<rows.length;i++){
@@ -35,10 +52,16 @@ function recoveredHeading(line,match,expected,rows,index){
 
 export function questionsFromPdf(pages,{scanned=false}={}){
   const list=[];
-  let question,choice,anexos=false;
+  let question,choice,anexos=false,note=null;
+  const notes=new Map();
   for(const page of pages){
     const rows=page.split('\n').map(clean).filter(line=>line&&!ignorable.test(line));
+    // En presentaciones (una diapositiva por página) lo que sigue en otra página tras la última
+    // alternativa ya no es parte de ella.
+    let pageStart=true;
     for(const [index,line] of rows.entries()){
+      const first=pageStart;
+      pageStart=false;
       if(/^(?:tabla de (?:claves|respuestas)|solucionario|clave de respuestas)\s*:?[ ]*$/i.test(line)){
         anexos=true;
         break;
@@ -51,15 +74,22 @@ export function questionsFromPdf(pages,{scanned=false}={}){
       if(heading&&(Number(heading[1])===expected||!list.length&&Number(heading[1])>0)){
         question={id:Number(heading[1]),enunciado:heading[2],alternativas:[],respuesta_correcta:'',
           explicacion_detallada:'',audio_inicio_segundos:null,audio_fin_segundos:null};
-        choice=null;
+        choice=null;note=null;
         list.push(question);
         continue;
       }
       if(!question) continue;
+      if(note){note.push(line);continue;}
       const match=line.match(optionMarker);
       let letter=optionLetter(match);
       const next='ABCDEFGHIJ'[question.alternativas.length];
       if(scanned&&letter==='E'&&next==='C'&&nextMarker(rows,index)?.letter==='D') letter='C';
+      const lateMarker=letter&&letter===next;
+      if(!lateMarker&&question.alternativas.length>=4&&(startsNote(choice,line)||first&&choice&&sentenceEnd.test(choice.texto.trim()))){
+        note=[line];
+        notes.set(question,note);
+        continue;
+      }
       if(letter&&letter===next){
         choice={letra:letter,texto:match[3]};
         question.alternativas.push(choice);
@@ -73,6 +103,12 @@ export function questionsFromPdf(pages,{scanned=false}={}){
   }
   if(!list.length||list.length>150||list.some(q=>q.alternativas.length<2)){
     throw new JobError('No se pudo reproducir el cuestionario. Verifica que el PDF muestre preguntas numeradas y alternativas.');
+  }
+  for(const q of list){
+    const split=splitTrailingNote(q);
+    if(split) q.alternativas.at(-1).texto=split.texto;
+    const text=[split?.note,notes.get(q)?.join(' ')].filter(Boolean).join(' ').trim();
+    if(text) q.nota=text;
   }
   return list;
 }
@@ -181,4 +217,22 @@ export function explicitSlideKeys(pages,questions){
     }
   }
   return {keys,conflicts};
+}
+
+// Aplica splitTrailingNote a un simulacro guardado: la alternativa queda limpia y el sustento pasa
+// a sources[id].pdfNote. Respeta las alternativas que el creador corrigió a mano.
+export function withSlideNotes(row){
+  const questions=row?.exam?.preguntas;
+  if(!Array.isArray(questions)) return row;
+  let sources=row.sources||{},changed=false;
+  const preguntas=questions.map(question=>{
+    const source=sources[question.id]||{};
+    if(source.manual?.fields?.includes('alternativas')) return question;
+    const split=splitTrailingNote(question);
+    if(!split) return question;
+    changed=true;
+    sources={...sources,[question.id]:{...source,pdfNote:source.pdfNote||split.note}};
+    return {...question,alternativas:question.alternativas.map((option,index,list)=>index===list.length-1?{...option,texto:split.texto}:option)};
+  });
+  return changed?{...row,exam:{...row.exam,preguntas},sources}:row;
 }

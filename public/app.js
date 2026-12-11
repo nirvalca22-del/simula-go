@@ -782,8 +782,8 @@ function renderQuestion(focus=false){
     ${confirmed.has(q.id)?`<section class="question-feedback" id="question-feedback" tabindex="-1">
       <h3>${q.respuesta_correcta?'Respuesta correcta':'Clave pendiente de verificar'}</h3>
       ${q.respuesta_correcta?`<p><strong>${escapeText(formatOption(q,q.respuesta_correcta))}</strong></p>`:''}
-      <p>${q.respuesta_correcta?(answers[q.id]===q.respuesta_correcta?'Tu respuesta es correcta.':'Tu respuesta es '+escapeText(formatOption(q,answers[q.id]))+'.'):''}</p>
-      ${evidencePanel(q)}<p class="notice" data-notice role="alert" hidden></p>
+      <p>${q.respuesta_correcta?(answers[q.id]===q.respuesta_correcta?'Tu respuesta es correcta.':'Tu respuesta es '+escapeText(formatOption(q,answers[q.id]))+'.'):'Tu respuesta es '+escapeText(formatOption(q,answers[q.id]))+'.'}</p>
+      ${keyControl(q)}${evidencePanel(q)}<p class="notice" data-notice role="alert" hidden></p>
     </section>`:mode==='examen'?'<p class="muted">Modalidad examen · las claves y explicaciones se muestran al finalizar.</p>':`<button id="check-question" ${answers[q.id]?'':'disabled'}>Comprobar respuesta</button>`}
     <div class="question-controls"><button id="previous" class="secondary" ${current===1?'disabled':''}>${icon('back',17)} Anterior</button>
       <button id="next" class="secondary" ${current===total?'disabled':''}>Siguiente ${icon('arrow',17)}</button></div></section>
@@ -803,6 +803,7 @@ function renderQuestion(focus=false){
     $('#question-feedback')?.focus();
   };
   else bindPlayers([[String(q.id),audioSource(q)]]);
+  bindKeyControls(()=>renderQuestion());
   app.querySelectorAll('[data-position]').forEach(button=>button.onclick=()=>move(Number(button.dataset.position)));
   app.querySelectorAll('input[name=answer]').forEach(radio=>radio.onchange=()=>{
     if(confirmed.has(q.id)) return;
@@ -837,6 +838,31 @@ function renderQuestion(focus=false){
 }
 dialog.addEventListener('close',()=>{if(dialog.returnValue==='finish'&&screen==='quiz') finishAttempt();});
 
+// 4 · Clave consignada a mano: el creador la fija desde la revisión y la nota se recalcula
+// (también para los alumnos, porque la calificación se hace siempre con la clave vigente).
+function keyControl(q){
+  if(quiz.isDemo||!quiz.id) return '';
+  if(!profile?.admin) return q.respuesta_correcta?'':'<p class="muted">La clave aún no está confirmada. Cuando el creador la consigne, tu nota se recalculará sola.</p>';
+  return `<div class="set-key" data-key-for="${q.id}"><span>${q.respuesta_correcta?'¿La clave es otra? Consigna la correcta:':'Consigna la respuesta correcta:'}</span>
+    ${q.alternativas.map(({letra})=>`<button type="button" class="secondary ${letra===q.respuesta_correcta?'current':''}" data-setkey="${letra}" aria-pressed="${letra===q.respuesta_correcta}">${letra}</button>`).join('')}</div>`;
+}
+function bindKeyControls(rerender){
+  app.querySelectorAll('[data-setkey]').forEach(button=>button.onclick=async()=>{
+    const id=Number(button.closest('[data-key-for]').dataset.keyFor),letter=button.dataset.setkey;
+    const q=quiz.preguntas.find(item=>item.id===id);
+    if(!q||letter===q.respuesta_correcta) return;
+    if(q.respuesta_correcta&&!confirm('La clave registrada es '+q.respuesta_correcta+'. ¿Cambiarla a '+letter+' para todos los usuarios?')) return;
+    button.disabled=true;
+    try{
+      const {question,source}=await request('/api/exams/'+quiz.id+'/revision/'+id,{method:'PATCH',
+        data:{respuesta_correcta:letter,keySource:'creador',verified:{key:true}}});
+      q.respuesta_correcta=question.respuesta_correcta;
+      quiz.sources={...quiz.sources,[id]:source||quiz.sources?.[id]};
+      rerender(id);
+      notice('Clave '+letter+' consignada en la pregunta '+id+'. La nota se recalculó.');
+    }catch(error){button.disabled=false;notice(error.message,true);}
+  });
+}
 function formatOption(question,key){
   if(!key) return 'Sin responder';
   const option=question.alternativas.find(item=>item.letra===key);
@@ -870,6 +896,8 @@ function evidencePanel(q){
       ${!text&&summary?`<p class="explanation">${escapeText(summary)}</p>`:''}
       ${text?`<blockquote>${escapeText(text)}</blockquote>`:source?.quote?`<blockquote>${escapeText(source.quote)}</blockquote>`:''}
     </details>`:'<p class="muted">Texto de la clase pendiente de vincular.</p>'}
+    ${source?.estimated?.length?`<p class="muted">Completado por la segunda revisión (${source.estimated.map(part=>({key:'clave',text:'texto',audio:'audio'})[part]).join(', ')}): pendiente de confirmar por el creador.</p>`:''}
+    ${source?.pdfNote?`<details><summary>Leer sustento de la diapositiva</summary><blockquote>${escapeText(source.pdfNote)}</blockquote></details>`:''}
     ${source?.keySlide?`<p class="muted">Tabla de claves · Diapositiva ${source.keySlide}</p>`:''}
     ${audioPanel(q.id,clip,'Escuchar extracto de la clase')}
     ${!clip&&!quiz.isDemo?'<p class="muted">Audio de esta pregunta pendiente de vincular.</p>':''}</div>`;
@@ -959,9 +987,10 @@ function results(expired=false){
         <h3>${escapeText(q.enunciado)}</h3><dl class="answers">
           <div><dt>Tu respuesta</dt><dd>${escapeText(formatOption(q,chosen))}</dd></div>
           <div><dt>Respuesta correcta</dt><dd>${q.respuesta_correcta?escapeText(formatOption(q,q.respuesta_correcta)):'Pendiente de verificar'}</dd></div></dl>
-        ${evidencePanel(q)}</article>`;
+        ${keyControl(q)}${evidencePanel(q)}</article>`;
     }).join('')}</div>`;
   $('#new-quiz').onclick=()=>showHome();
+  bindKeyControls(id=>{results(expired);document.querySelector('[data-review="'+id+'"]')?.scrollIntoView({block:'center'});});
   $('#result-title').focus();
   bindPlayers([...quiz.preguntas.map(q=>[String(q.id),audioSource(q)]),['ranking',rankAudio(quiz.ranking)]]);
 }

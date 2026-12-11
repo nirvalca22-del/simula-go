@@ -1,0 +1,97 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {questionsFromPdf,splitTrailingNote,withSlideNotes} from '../server/documents.mjs';
+import {predictGaps,agentReview,secondReview} from '../server/second-pass.mjs';
+
+const option=(letra,texto)=>({letra,texto});
+const question=(id,enunciado,texts,key='')=>({id,enunciado,alternativas:texts.map((t,i)=>option('ABCD'[i],t)),
+  respuesta_correcta:key,explicacion_detallada:'',audio_inicio_segundos:null,audio_fin_segundos:null});
+
+test('el sustento de la diapositiva no se pega a la última alternativa', ()=>{
+  const pages=[
+    '1. En el artículo 2 inciso 24 se establece la garantía de:\nA) Ley escrita.\nB) Ley estricta.\nC) Ley previa.\nD) Ley cierta.\nDERIVACIONES DEL PRINCIPIO DE LEGALIDAD\n• No se apliquen normas vagas\na) Ley penal en blanco\ne) Otra derivación',
+    '2. NO es una característica del informe policial:\nA) Contiene los actos.\nB) Contiene la calificación.\nC) Se emiten conclusiones.\nD) Es vinculante para el fiscal.',
+    'Resultado de la investigación preliminar (Art. 331.1) Debe remitirse dentro del plazo'
+  ];
+  const [q1,q2]=questionsFromPdf(pages);
+  assert.equal(q1.alternativas.length,4);
+  assert.equal(q1.alternativas[3].texto,'Ley cierta.');
+  assert.match(q1.nota,/^DERIVACIONES DEL PRINCIPIO/);
+  assert.match(q1.nota,/e\) Otra derivación/);
+  assert.equal(q2.alternativas[3].texto,'Es vinculante para el fiscal.');
+  assert.match(q2.nota,/^Resultado de la investigación/);
+  // Alternativas normales no se tocan.
+  assert.equal(splitTrailingNote(question(3,'x',['a','b','c','Sí, considerando un determinado porcentaje.'])),null);
+  // Simulacros ya guardados se corrigen al leerlos.
+  const row={exam:{preguntas:[question(1,'x',['a','b','c','Incorrecto, puesto que la actividad implica riesgos. ADECUACIÓN SOCIAL Comprende: permitida ex ante'])]},sources:{}};
+  const fixed=withSlideNotes(row);
+  assert.equal(fixed.exam.preguntas[0].alternativas[3].texto,'Incorrecto, puesto que la actividad implica riesgos.');
+  assert.match(fixed.sources[1].pdfNote,/^ADECUACIÓN SOCIAL/);
+  const manual={...row,sources:{1:{manual:{fields:['alternativas']}}}};
+  assert.equal(withSlideNotes(manual),manual);
+});
+
+const transcript=[
+  {start:0,end:30,text:'Pregunta uno sobre el principio de legalidad y la garantía de ley cierta.'},
+  {start:30,end:90,text:'La respuesta correcta es la d, ley cierta, porque exige tipos penales precisos.'},
+  {start:100,end:140,text:'Vamos con la segunda: comensales con lesiones graves por alimentos en mal estado en un restaurante.'},
+  {start:140,end:200,text:'El cocinero invoca riesgo permitido. Imputación objetiva y adecuación social de la actividad.'},
+  {start:200,end:260,text:'La respuesta correcta es la d, porque utilizar alimentos en mal estado no es un riesgo permitido.'},
+  {start:270,end:300,text:'Tercera pregunta: informe policial y sus características según las reformas.'},
+  {start:300,end:360,text:'La clave es la d, el informe policial no es vinculante para el fiscal.'}
+];
+const bank=()=>[
+  question(1,'En el artículo 2 inciso 24 el principio de legalidad expresa la garantía de:',['Ley escrita.','Ley estricta.','Ley previa.','Ley cierta.'],'D'),
+  question(2,'Comensales con lesiones graves por alimentos en mal estado en un restaurante; el cocinero alega riesgo permitido:',
+    ['Correcto, toda actividad es peligrosa.','Incorrecto, la cocina siempre es desaprobada.','Correcto, la actividad es lícita.','Incorrecto, utilizar alimentos en mal estado no es riesgo permitido.']),
+  question(3,'NO es una característica del informe policial según las reformas:',['Contiene los actos.','Contiene la calificación.','Se emiten conclusiones.','Es vinculante para el fiscal.'],'D')
+];
+
+test('la pasada predictiva completa una pregunta entre vecinas ya vinculadas', ()=>{
+  const questions=bank();
+  questions[0].audio_inicio_segundos=0;questions[0].audio_fin_segundos=95;
+  questions[2].audio_inicio_segundos=265;questions[2].audio_fin_segundos=365;
+  const sources={1:{transcript:'uno',audioRange:{start:0,end:95}},3:{transcript:'tres',audioRange:{start:265,end:365}}};
+  const done=predictGaps({questions,sources,transcript,duration:400});
+  assert.deepEqual(done,{text:[2],audio:[2],key:[2]});
+  assert.equal(questions[1].respuesta_correcta,'D');
+  assert.deepEqual(sources[2].audioRange,{start:95,end:265});
+  assert.match(sources[2].transcript,/riesgo permitido/);
+  assert.deepEqual(sources[2].estimated,['text','audio','key']);
+});
+
+test('el agente registra solo hallazgos verificables y respeta las vecinas', async()=>{
+  const questions=bank();
+  const sources={1:{transcript:'uno',audioRange:{start:0,end:95}},3:{transcript:'tres',audioRange:{start:265,end:365}}};
+  questions[0].audio_inicio_segundos=0;questions[0].audio_fin_segundos=95;
+  questions[2].audio_inicio_segundos=265;questions[2].audio_fin_segundos=365;
+  const turns=[
+    [{type:'tool_use',id:'t1',name:'ver_pregunta',input:{id:2}},{type:'tool_use',id:'t2',name:'buscar_en_clase',input:{consulta:'riesgo permitido alimentos'}}],
+    [{type:'tool_use',id:'t3',name:'registrar_hallazgo',input:{id:2,clave:'D',inicio:100,fin:300,cita_literal:'utilizar alimentos en mal estado no es un riesgo permitido',sustento:'x',confianza:'alta'}}],
+    [{type:'tool_use',id:'t4',name:'registrar_hallazgo',input:{id:2,clave:'D',inicio:100,fin:262,cita_literal:'esta frase no existe en la clase grabada',sustento:'x',confianza:'alta'}}],
+    [{type:'tool_use',id:'t5',name:'registrar_hallazgo',input:{id:2,clave:'D',inicio:100,fin:262,cita_literal:'utilizar alimentos en mal estado no es un riesgo permitido',sustento:'El riesgo no está permitido.',confianza:'alta'}}],
+    [{type:'text',text:'Listo.'}]
+  ];
+  const seen=[];
+  const providers={agentReady:true,async converse({messages}){
+    seen.push(messages.at(-1));
+    const content=turns.shift();
+    return {stop_reason:content.some(block=>block.type==='tool_use')?'tool_use':'end_turn',content};
+  }};
+  const {done}=await agentReview({questions,sources,transcript,missing:[2],duration:400,providers});
+  const results=seen.slice(1).flatMap(message=>message.content.map(block=>block.content));
+  assert.match(results[0],/"falta":\{"clave":true,"texto":true,"audio":true\}/);
+  assert.match(results[1],/riesgo permitido/);
+  assert.match(results[2],/se superpone con la pregunta 3/);
+  assert.match(results[3],/no aparece literal/);
+  assert.equal(results.length,4); // con todo registrado el agente se detiene sin más turnos
+  assert.deepEqual(done,{text:[2],audio:[2],key:[2]});
+  assert.equal(questions[1].respuesta_correcta,'D');
+  assert.equal(sources[2].agent,'alta');
+});
+
+test('sin clave de API la segunda revisión explica cómo activar el agente', async()=>{
+  const questions=bank();
+  const {notes}=await secondReview({questions,sources:{},transcript,slides:[],existing:null,recap:null,duration:400,providers:{agentReady:false},deep:true});
+  assert.ok(notes.some(note=>/ANTHROPIC_API_KEY/.test(note)));
+});

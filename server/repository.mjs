@@ -8,6 +8,7 @@ import {grade,scaleFor} from '../public/quiz.js';
 import {normalizeMeta,inferMeta,reviewSummary,applyQuestionReview,applyRankingReview,preserveManual} from './review.mjs';
 import {JobError} from './schema.mjs';
 import {restoreVerified} from './verified.mjs';
+import {withSlideNotes} from './documents.mjs';
 
 // Perfiles por defecto sin datos personales. Los correos reales se cargan desde
 // un archivo privado (data/perfiles.json o la variable SIMULA_PERFILES) que no se publica.
@@ -107,7 +108,7 @@ export function createRepository(root){
   const examDir=id=>join(examRoot,id);
   const examFile=id=>join(examDir(id),'simulacro.json');
   const progressFile=(profile,id)=>join(userRoot,userFile(profile),id+'.json');
-  const rawRecord=id=>readJson(examFile(id),null);
+  const rawRecord=async id=>withSlideNotes(await readJson(examFile(id),null));
   const record=async id=>restoreVerified(await rawRecord(id));
   const locks=new Map();
   function exclusive(key,action){

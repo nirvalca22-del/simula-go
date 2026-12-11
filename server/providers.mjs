@@ -130,6 +130,18 @@ export function createProviders(env=process.env,fetcher=fetch){
     try{return JSON.parse(content);}
     catch{throw new JobError('El proveedor devolvió un examen sin formato válido.',502);}
   }
-  return {...config,ready:transcriptionReady&&analysisReady,transcriptionReady,analysisReady,
+  // Agente de la segunda revisión: un turno de conversación con herramientas (el bucle está en second-pass.mjs).
+  const agentReady=Boolean(env.ANTHROPIC_API_KEY?.trim())&&env.SIMULAGO_AGENT!=='off';
+  async function converse({system,tools,messages},signal){
+    const result=await send('Anthropic','https://api.anthropic.com/v1/messages',{
+      method:'POST',headers:{'x-api-key':env.ANTHROPIC_API_KEY,'anthropic-version':'2026-10-21','Content-Type':'application/json'},
+      body:JSON.stringify({model:env.ANTHROPIC_REVIEW_MODEL||'claude-opus-5-5',max_tokens:16000,
+        thinking:{type:'adaptive'},system,tools,messages})
+    },signal,fetcher);
+    if(result.stop_reason==='refusal') throw new JobError('El agente de revisión declinó continuar con este simulacro.',502);
+    if(!Array.isArray(result.content)) throw new JobError('El agente de revisión devolvió una respuesta ilegible.',502);
+    return result;
+  }
+  return {...config,ready:transcriptionReady&&analysisReady,transcriptionReady,analysisReady,agentReady,converse,
     localAudio:Boolean(local),prepare:local?.prepare,speech:local?.speech||speech,structure};
 }

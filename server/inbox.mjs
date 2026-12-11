@@ -140,5 +140,5 @@ export function createInbox({root,intake,interval=20000,settle=15000,enabled=tru
   function stop(){clearInterval(timer);timer=null;}
   const status=()=>({enabled,folder:base,folders:folderGroups().filter(([label])=>label).map(([label,group])=>({label,group})),
     waiting,events:events.slice(0,15),lastScan});
-  return {start,stop,scan,status,folder:base};
+  return {start,stop,scan,status,folder:base,log};
 }

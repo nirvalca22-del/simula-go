@@ -102,6 +102,7 @@ export async function showReview(ctx,id,{focus}={}){
       ${source.manual?`<p class="muted">Corregida a mano por ${esc(source.manual.by)} · ${new Date(source.manual.at).toLocaleString('es-PE')} · ${esc(source.manual.fields.join(', '))}</p>`:''}
       <label>Enunciado<textarea name="enunciado" rows="3">${esc(q.enunciado)}</textarea></label>
       ${q.alternativas.map(option=>`<label class="alt-edit"><span class="letter">${option.letra}</span><input name="alt-${option.letra}" value="${esc(option.texto)}"></label>`).join('')}
+      ${source.estimated?.length?`<p class="notice">Segunda revisión: ${esc(source.estimated.map(part=>({key:'clave',text:'texto',audio:'audio'})[part]).join(', '))} completado${source.estimated.length>1?'s':''} por estimación${source.agent?' (agente, confianza '+esc(source.agent)+')':''}. Confírmalo marcando las casillas.</p>`:''}
       <fieldset class="review-block"><legend>Clave ${chip(statusLabel[st.key],st.key)}</legend>
         <div class="import-fields"><label>Alternativa correcta<select name="respuesta_correcta"><option value="">Pendiente</option>
           ${q.alternativas.map(option=>`<option ${option.letra===q.respuesta_correcta?'selected':''}>${option.letra}</option>`).join('')}</select></label>
@@ -110,6 +111,7 @@ export async function showReview(ctx,id,{focus}={}){
         <label class="inline-check"><input type="checkbox" name="v-key" ${verified.key?'checked':''}> Clave cotejada con la fuente</label></fieldset>
       <fieldset class="review-block"><legend>Texto de la clase ${chip(statusLabel[st.text],st.text)}</legend>
         <label>Pasaje literal (palabras de la docente)<textarea name="transcript" rows="6">${esc(source.transcript||'')}</textarea></label>
+        ${source.pdfNote?`<details><summary>Sustento de la diapositiva (separado de la alternativa)</summary><blockquote>${esc(source.pdfNote)}</blockquote></details>`:''}
         <label>Resumen del sustento (opcional)<textarea name="explicacion_detallada" rows="3">${esc(q.explicacion_detallada||'')}</textarea></label>
         <label class="inline-check"><input type="checkbox" name="v-text" ${verified.text?'checked':''}> El texto coincide con el audio</label></fieldset>
       <fieldset class="review-block"><legend>Recorte de voz ${chip(statusLabel[st.audio],st.audio)}</legend>

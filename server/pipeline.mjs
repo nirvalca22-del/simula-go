@@ -6,6 +6,7 @@ import {readPdf,readSlides,questionsFromPdf} from './documents.mjs';
 import {enrichPdf,questionBank,rankingFromClosing} from './enrichment.mjs';
 import {findRecap,findRanking} from './recap.mjs';
 import {fromMarkdown,unmarkedSections,transcribeAudio} from './transcript.mjs';
+import {secondReview} from './second-pass.mjs';
 
 const windowAt=(rows,start,end)=>rows.filter(row=>row.start<end&&row.end>start);
 const seconds=time=>time.toFixed(2);
@@ -139,6 +140,16 @@ export async function processClass({dir,source,questionnaire,presentation,title,
   let exam,sources={},recap,warnings=[];
   if(questions){
     ({sources,recap,warnings}=await enrichPdf(questions,slides,transcript,timeline,providers,signal,{words:wordTimes,report,untimed,knownKeys,hasAudio:Boolean(audio),transcriptOrigin:provided.length?(audio?'mixed':'imported'):'recording'}));
+    for(const q of questions){
+      if(q.nota&&!existing){sources[q.id]={...sources[q.id],pdfNote:q.nota};}
+      delete q.nota;
+    }
+    if(existing) for(const q of questions) if(existing.sources?.[q.id]?.pdfNote) sources[q.id]={...sources[q.id],pdfNote:existing.sources[q.id].pdfNote};
+    if(transcript.length){
+      const second=await secondReview({questions,sources,transcript,slides,existing,recap,duration:audio?timeline:0,
+        providers,signal,report,deep:Boolean(existing)});
+      warnings.push(...second.notes);
+    }
     exam={titulo_simulacro:title||'Simulacro importado',preguntas:questions};
   }else{
     const ppt=slides.map((page,index)=>'Diapositiva '+(index+1)+'\n'+page).join('\n');

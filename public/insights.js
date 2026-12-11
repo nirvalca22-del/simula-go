@@ -94,6 +94,7 @@ export async function showMistakes(){
       answer.innerHTML=`<p class="${right?'deck-right':'deck-wrong'}">${right?'¡Correcto! Sale del mazo.':'Respuesta correcta: '+esc(q.respuesta_correcta)}</p>
         ${item.chosen?`<p class="muted">En el simulacro marcaste ${esc(item.chosen)}.</p>`:''}
         ${item.source?.transcript||item.source?.quote?`<details open><summary>Explicación de la clase</summary><blockquote>${esc(item.source.transcript||item.source.quote)}</blockquote></details>`:''}
+        ${item.source?.pdfNote?`<details><summary>Sustento de la diapositiva</summary><blockquote>${esc(item.source.pdfNote)}</blockquote></details>`:''}
         ${ctx.audioPanel('deck',clip,'Escuchar la explicación')}
         <div class="actions"><button id="deck-next">${right?'Siguiente':'Seguir repasando'}</button></div>`;
       if(clip) ctx.bindPlayers([['deck',clip]]);
@@ -173,7 +174,11 @@ export function inboxSection(){
     <p class="configuration" id="inbox-status">Comprobando la bandeja…</p>
     <ul class="plain-list" id="inbox-waiting"></ul><ul class="plain-list inbox-events" id="inbox-events"></ul>
     <div class="actions"><button class="secondary" type="button" id="inbox-scan">Revisar ahora</button>
-      <button class="secondary" type="button" id="inbox-copy">Copiar ruta de la carpeta</button></div></section>`;
+      <button class="secondary" type="button" id="inbox-copy">Copiar ruta de la carpeta</button></div>
+    <div class="drive-import" id="drive-import" hidden><h3>Carpeta «PARA IMPORTAR» de Google Drive</h3>
+      <p class="configuration" id="drive-import-status"></p>
+      <div class="actions"><a class="secondary button" id="drive-import-open" target="_blank" rel="noopener" hidden>Abrir carpeta en Drive</a>
+        <button class="secondary" type="button" id="drive-import-now">Traer ahora</button></div></div></section>`;
 }
 let inboxTimer;
 export function setupInbox(onActivity){
@@ -193,6 +198,18 @@ export function setupInbox(onActivity){
       if(lastEvent) onActivity?.();
       lastEvent=data.events[0].at;
     }
+    const remote=data.drive,box=panel.querySelector('#drive-import');
+    box.hidden=!remote?.enabled;
+    if(remote?.enabled){
+      const waiting=remote.pending===null?'Vincula Google Drive en el inicio para revisar la carpeta.':
+        remote.pending?remote.pending+(remote.pending===1?' simulacro espera':' simulacros esperan')+' en Drive.':'No hay simulacros nuevos en Drive.';
+      panel.querySelector('#drive-import-status').innerHTML=`Sube a Drive el MP4 y el PDF con la misma fecha en el nombre (sueltos: Simulacro del día; o en subcarpetas con el nombre del tipo).
+        Entre las ${esc(remote.window.replace('–',' y las '))} SIMULA-GO descarga hasta ${remote.perDay} por día y los importa solo; la PC debe estar encendida con SIMULA-GO abierto.
+        <br><strong>${esc(waiting)}</strong> Hoy: ${remote.today} de ${remote.perDay}.${remote.error?` <span class="danger-text">${esc(remote.error)}</span>`:''}`;
+      const open=panel.querySelector('#drive-import-open');
+      open.hidden=!remote.url;
+      if(remote.url) open.href=remote.url;
+    }
     panel.querySelector('#inbox-copy').onclick=async()=>{
       try{await navigator.clipboard.writeText(data.folder);ctx.notice('Ruta copiada. Pégala en el Explorador de archivos.');}
       catch{ctx.notice('Ruta de la bandeja: '+data.folder);}
@@ -203,6 +220,14 @@ export function setupInbox(onActivity){
     catch(error){const status=panel.querySelector('#inbox-status');if(status) status.textContent=error.message;}
   };
   panel.querySelector('#inbox-scan').onclick=()=>void refresh('POST');
+  panel.querySelector('#drive-import-now').onclick=async event=>{
+    const button=event.currentTarget;
+    button.disabled=true;
+    ctx.notice('Revisando la carpeta PARA IMPORTAR de Drive…');
+    try{render(await ctx.request('/api/bandeja/drive',{method:'POST'}));ctx.notice('Carpeta de Drive revisada. Lo descargado aparece en la bandeja.');}
+    catch(error){ctx.notice(error.message);}
+    finally{button.disabled=false;}
+  };
   void refresh();
   inboxTimer=setInterval(()=>{if(!panel.isConnected){clearInterval(inboxTimer);return;}void refresh();},20000);
 }
