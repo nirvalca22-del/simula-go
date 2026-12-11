@@ -1,4 +1,10 @@
-# Continuidad de SIMULA-GO 2.9.0
+# Continuidad de SIMULA-GO 2.10.0
+
+## Cambios de 2.10.0
+
+- Se eliminaron `server/drive-import.mjs`, `test/drive-import.test.mjs`, `drive.importTree/importFiles/fetchFile`, el botón
+  `driveImportButton` y las variables `SIMULAGO_DRIVE_*`. `GET /api/importacion` solo devuelve `{jobs}` para el aviso flotante;
+  ya no existe `POST /api/importacion`. La app ya no crea `SIMULA-GO/PARA IMPORTAR`.
 
 ## Cambios de 2.9.0
 

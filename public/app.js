@@ -5,7 +5,7 @@ import {showReview} from './review.js';
 import {categories} from './categories.js';
 import {api as serverApi,newAttempt,readPending,writePending} from './session.js';
 import {createDemoApi,demoProfiles} from './demo-local.js';
-import {setupInsights,toolsNav,bindTools,driveImportButton,setupBackgroundStatus,newBanner,markSeen,resetAnnouncements,enrollSection,setupEnroll} from './insights.js';
+import {setupInsights,toolsNav,bindTools,setupBackgroundStatus,newBanner,markSeen,resetAnnouncements,enrollSection,setupEnroll} from './insights.js';
 
 const app=document.querySelector('#app');
 const dialog=document.querySelector('#confirm');
@@ -124,7 +124,7 @@ function showHome(error=''){
     <h1>Repositorio de simulacros</h1>
     ${portable?'':'<p id="live-status" class="live-status muted">Conectando actualizaciones…</p>'}</div>${portable?`<label class="demo-profile">Perfil de prueba
       <select id="demo-profile">${demoProfiles.map(row=>`<option value="${row.id}" ${row.id===profile.id?'selected':''}>${row.name}</option>`).join('')}</select></label>`:
-      '<div class="heading-actions">'+(profile.admin?driveImportButton():'')+'<button class="secondary" id="logout">Cerrar sesión</button></div>'}</div>
+      '<div class="heading-actions">'+'<button class="secondary" id="logout">Cerrar sesión</button></div>'}</div>
     <nav class="categories" aria-label="Tipos de simulacro">${Object.entries(categories).map(([key,label])=>
       `<button class="secondary" type="button" data-category="${key}" aria-pressed="${category===key}">${label}</button>`).join('')}</nav>
     ${portable?'':toolsNav(profile)}

@@ -1,5 +1,5 @@
 // Pantallas de seguimiento: repaso de errores, estadísticas por tema, ranking del grupo,
-// calidad diaria de importaciones y bandeja automática.
+// calidad diaria de importaciones.
 import {categories} from './categories.js';
 
 let ctx;
@@ -168,13 +168,8 @@ export async function showQuality(){
   body.querySelectorAll('[data-open]').forEach(button=>button.onclick=()=>void ctx.openBank(button.dataset.open));
 }
 
-// 1 · Bandeja automática (panel del creador en el inicio) ----------------------------
-// 2 · «SIMULA-GO/PARA IMPORTAR» en Drive: un solo ícono de actualizar y un aviso flotante del avance.
-export function driveImportButton(){
-  return `<button class="secondary icon-only drive-sync" type="button" id="drive-import" hidden
-    aria-label="Traer ahora de Drive (SIMULA-GO/PARA IMPORTAR)">${ctx.icon('refresh',19)}<span class="count" hidden></span></button>`;
-}
-let bgTimer,bgActive=false,bgSeen='',bgJobs=0;
+// Aviso flotante con el avance de las importaciones en segundo plano.
+let bgTimer,bgJobs=0;
 export function setupBackgroundStatus(onActivity){
   let toast=document.querySelector('#bg-status');
   if(!toast){
@@ -182,43 +177,17 @@ export function setupBackgroundStatus(onActivity){
     toast.id='bg-status';toast.className='bg-status';toast.setAttribute('role','status');toast.hidden=true;
     document.body.append(toast);
   }
-  const render=({drive,jobs})=>{
-    const button=document.querySelector('#drive-import');
-    const working=drive.activity?.phase&&drive.activity.phase!=='idle';
-    if(button){
-      button.hidden=!drive.enabled;
-      button.classList.toggle('spinning',Boolean(working));
-      const count=button.querySelector('.count');
-      count.hidden=!drive.pending;count.textContent=drive.pending||'';
-      button.title=drive.pending===null?'Vincula Google Drive para usar SIMULA-GO/PARA IMPORTAR':
-        'SIMULA-GO/PARA IMPORTAR · '+(drive.pending?drive.pending+' por importar':'sin pendientes')+
-        ' · hoy '+drive.today+' de '+drive.perDay+' · automático '+drive.window+(drive.error?' · '+drive.error:'');
-    }
-    const lines=[];
-    if(drive.activity?.phase==='revisando') lines.push(`<p>${ctx.icon('refresh',16)} Revisando Drive…</p>`);
-    if(drive.activity?.phase==='descargando') lines.push(`<p>${ctx.icon('download',16)} Descargando «${esc(drive.activity.title)}» (${drive.activity.index} de ${drive.activity.total})</p>`);
-    for(const job of jobs) lines.push(`<div class="bg-job"><span>${esc(job.title)}</span><progress max="100" value="${Number(job.percent)||0}"></progress><small>${Number(job.percent)||0}% · ${esc(job.detail||'En cola')}</small></div>`);
-    const last=drive.events?.[0];
-    if(last&&last.at!==bgSeen&&Date.now()-Date.parse(last.at)<60000) lines.push(`<p class="${last.level==='error'?'danger-text':''}">${esc(last.text)}</p>`);
-    toast.innerHTML=lines.join('');
-    toast.hidden=!lines.length;
-    if(jobs.length<bgJobs||(last&&last.at!==bgSeen&&bgSeen)) onActivity?.();
-    if(last) bgSeen=last.at;
+  const render=({jobs})=>{
+    toast.innerHTML=jobs.map(job=>`<div class="bg-job"><span>${esc(job.title)}</span><progress max="100" value="${Number(job.percent)||0}"></progress><small>${Number(job.percent)||0}% · ${esc(job.detail||'En cola')}</small></div>`).join('');
+    toast.hidden=!jobs.length;
+    if(jobs.length<bgJobs) onActivity?.();
     bgJobs=jobs.length;
-    bgActive=Boolean(working||jobs.length);
   };
   const tick=async()=>{
     clearTimeout(bgTimer);
     try{render(await ctx.request('/api/importacion'));}
     catch{toast.hidden=true;return;}
-    bgTimer=setTimeout(tick,bgActive?3000:15000);
-  };
-  const button=document.querySelector('#drive-import');
-  if(button) button.onclick=async()=>{
-    button.classList.add('spinning');
-    try{await ctx.request('/api/importacion',{method:'POST'});}
-    catch(error){button.classList.remove('spinning');ctx.notice(error.message);return;}
-    setTimeout(tick,1200);
+    bgTimer=setTimeout(tick,bgJobs?3000:15000);
   };
   void tick();
 }

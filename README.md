@@ -1,6 +1,12 @@
-# SIMULA-GO 2.9.0
+# SIMULA-GO 2.10.0
 
 Aplicación web independiente. Importa una clase, reconstruye un cuestionario interactivo, conserva el avance por usuario y reproduce la voz original al revisar las respuestas.
+
+## Novedades de 2.10.0 · Sin importación por Drive
+
+- **Se retiró la importación desde Drive** (carpeta «PARA IMPORTAR», ícono de actualizar e importación nocturna). Los simulacros
+  se importan solo desde *Importar simulacro*. Drive sigue guardando y sincronizando `SIMULA-GO/Simulacros` y `SIMULA-GO/Usuarios`.
+  El aviso flotante sigue mostrando el avance de las importaciones en curso.
 
 ## Novedades de 2.9.0 · Drive como centro y pantalla más limpia
 

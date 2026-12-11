@@ -13,7 +13,6 @@ import {processClass} from './pipeline.mjs';
 import {createRepository,validId,recordFiles,readJson,atomicJson,profiles,useProfiles,saveProfiles,newStudent} from './repository.mjs';
 import {qualityReport,mistakeDeck,topicStats,groupRanking} from './insights.mjs';
 import {createInbox} from './inbox.mjs';
-import {createDriveImport} from './drive-import.mjs';
 import {createAccounts} from './accounts.mjs';
 import {createDrive,readInvitation} from './drive.mjs';
 import {categories} from '../public/categories.js';
@@ -30,7 +29,7 @@ const assets=new Set(['index.html','style.css','app.js','audio.js','quiz.js','de
 const jobPath=/^\/api\/jobs\/([\da-f-]{36})(?:\/(media|questionnaire|presentation|transcript|start))?$/i;
 const examPath=/^\/api\/exams\/([\da-f-]{36})(?:\/(audio|transcripcion|progreso|reprocesar|extracto|revision)(?:\/(ranking|\d{1,3}))?)?$/i;
 const formats={media:['.mp4','.mp3'],questionnaire:['.pdf'],presentation:['.ppt','.pptx','.pdf'],transcript:['.md']};
-const appVersion='2.9.0';
+const appVersion='2.10.0';
 const dataFolder=fileURLToPath(new URL('../data',import.meta.url));
 
 async function payload(req){
@@ -215,12 +214,6 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
   const inbox=createInbox({root:repository.root,intake:intakeInbox,
     enabled:env.SIMULAGO_INBOX==='on',
     interval:limits(env.SIMULAGO_INBOX_SECONDS,20,1,3600)*1000,settle:limits(env.SIMULAGO_INBOX_SETTLE,15,0,600)*1000});
-  // 2 · Importación nocturna desde «PARA IMPORTAR» en Drive (ventana y cupo configurables).
-  const [fromHour,toHour]=(/^(\d{1,2})-(\d{1,2})$/.exec(env.SIMULAGO_DRIVE_WINDOW||'')||[0,2,8]).slice(1).map(Number);
-  const driveImport=createDriveImport({drive,intake:intakeInbox,root:repository.root,
-    enabled:(Boolean(env.SAA_INSTANCE)||env.SIMULAGO_DRIVE_IMPORT==='on')&&typeof drive.importFiles==='function'&&env.SIMULAGO_DRIVE_IMPORT!=='off',
-    perDay:limits(env.SIMULAGO_DRIVE_PER_DAY,4,1,20),fromHour:Math.min(fromHour,23),toHour:Math.min(Math.max(toHour,fromHour+1),24),
-    interval:limits(env.SIMULAGO_DRIVE_MINUTES,10,1,240)*60000});
   async function membersProgress(rows){
     const people=profiles.filter(person=>person.login!=='invitado');
     return Promise.all(people.map(async person=>({profile:person,progress:await repository.progressMap(person,rows)})));
@@ -416,17 +409,10 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
       authenticated(true);
       return json(res,200,inbox.status());
     }
-    // 2 · «SIMULA-GO/PARA IMPORTAR»: estado y avance en segundo plano; POST revisa ahora sin esperar.
+    // Avance de las importaciones en segundo plano (aviso flotante).
     if(url.pathname==='/api/importacion'&&req.method==='GET'){
       authenticated(true);
-      return json(res,200,{drive:await driveImport.status(),jobs:[...jobs.values()].filter(job=>['queued','working'].includes(job.state)).map(statusOf)});
-    }
-    if(url.pathname==='/api/importacion'&&req.method==='POST'){
-      authenticated(true);
-      if(!(await driveImport.status()).enabled) throw new JobError('La importación desde Drive funciona en la aplicación de escritorio del creador.',409);
-      if(await drive.role?.()!=='creador') throw new JobError('Vincula Google Drive como creador para usar la carpeta PARA IMPORTAR.',409);
-      void driveImport.check({force:true});
-      return json(res,202,{drive:await driveImport.status()});
+      return json(res,200,{jobs:[...jobs.values()].filter(job=>['queued','working'].includes(job.state)).map(statusOf)});
     }
     if(url.pathname==='/api/bandeja'&&req.method==='POST'){
       authenticated(true);
@@ -652,14 +638,13 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
     json(res,error.status||500,{error:error instanceof JobError?error.message:'No se pudo completar la solicitud.'});
   }));
   server.requestTimeout=20*60*1000;
-  server.on('listening',()=>{void resumeJobs();inbox.start();driveImport.start();});
+  server.on('listening',()=>{void resumeJobs();inbox.start();});
   server.inbox=inbox;
   const close=server.close.bind(server);
   server.close=(callback)=>{live.close();return close(callback);};
   server.on('close',()=>{
     clearInterval(sweep);
     inbox.stop();
-    driveImport.stop();
     live.close();
     drive.close();
     for(const job of jobs.values()){
