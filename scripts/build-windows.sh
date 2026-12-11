@@ -36,6 +36,10 @@ if [[ -n "${SIMULAGO_WHISPER_BIN:-}" ]]; then
     gzip -cn9 "$SIMULAGO_WHISPER_AVX2_BIN" > "$media/whisper-cli-avx2.exe.gz"
   fi
 fi
+if [[ -n "${SIMULAGO_PERFILES_SEED:-}" ]]; then
+  # Archivo privado con los correos reales: solo en el instalador personal, nunca en el repositorio.
+  cp "$SIMULAGO_PERFILES_SEED" "$staging/payload/server/perfiles.seed.json"
+fi
 cp "$project/package.json" "$project/.env.example" "$staging/payload/"
 mkdir -p "$(dirname "$destination")"
 cd "$staging"

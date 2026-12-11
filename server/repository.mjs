@@ -18,15 +18,17 @@ const defaultProfiles=[
   {id:'invitado',login:'invitado',name:'Invitado',admin:false}
 ];
 function loadProfiles(){
-  const file=process.env.SIMULA_PERFILES||join(dirname(fileURLToPath(import.meta.url)),'..','data','perfiles.json');
-  try{
-    const list=JSON.parse(readFileSync(file,'utf8'));
+  const here=dirname(fileURLToPath(import.meta.url));
+  const candidates=[process.env.SIMULA_PERFILES,process.env.DATA_DIR&&join(process.env.DATA_DIR,'perfiles.json'),join(here,'..','data','perfiles.json')].filter(Boolean);
+  for(const file of candidates){
+    let text;
+    try{text=readFileSync(file,'utf8');}
+    catch(error){if(error.code==='ENOENT') continue;throw error;}
+    const list=JSON.parse(text);
     if(!Array.isArray(list)||!list.length) throw new Error('perfiles.json debe ser una lista no vacía');
     return list.map(profile=>({id:String(profile.id),login:String(profile.login),name:String(profile.name),admin:Boolean(profile.admin)}));
-  }catch(error){
-    if(error.code==='ENOENT') return defaultProfiles;
-    throw error;
   }
+  return defaultProfiles;
 }
 export const profiles=Object.freeze(loadProfiles());
 export const validId=value=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);

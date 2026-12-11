@@ -1,4 +1,4 @@
-# Continuidad de SIMULA-GO 2.5.0
+# Continuidad de SIMULA-GO 2.5.1
 
 ## Cambios de 2.5.0
 
