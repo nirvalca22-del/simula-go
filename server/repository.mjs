@@ -75,6 +75,30 @@ export function createRepository(root){
   }
 
   const getProgress=(profile,id)=>readJson(progressFile(profile,id),{draft:null,attempts:[]});
+  // Datos personales que no se sincronizan con Drive (simulacros vistos, repaso de errores).
+  const extraFile=(profile,name)=>join(userRoot,userFile(profile),'_'+name+'.json');
+  const userData=(profile,name,fallback)=>readJson(extraFile(profile,name),fallback);
+  const saveUserData=(profile,name,value)=>exclusive(profile.id+':'+name,()=>atomicJson(extraFile(profile,name),value));
+  async function progressMap(profile,rows){
+    const entries=await Promise.all(rows.map(async row=>[row.id,await getProgress(profile,row.id)]));
+    return new Map(entries);
+  }
+  // 7 · Avisos: la primera vez se toma lo existente como visto, para no avisar de todo el historial.
+  async function seenIds(profile,rows){
+    const stored=await userData(profile,'vistos',null);
+    if(stored&&Array.isArray(stored.ids)) return new Set(stored.ids);
+    const ids=rows.map(row=>row.id);
+    await saveUserData(profile,'vistos',{ids,updated:version()});
+    return new Set(ids);
+  }
+  function markSeen(profile,ids){
+    return exclusive(profile.id+':vistos',async()=>{
+      const stored=await userData(profile,'vistos',{ids:[]});
+      const next=[...new Set([...(stored.ids||[]),...ids.filter(validId)])];
+      await atomicJson(extraFile(profile,'vistos'),{ids:next,updated:version()});
+      return next.length;
+    });
+  }
   const allExams=async()=>Promise.all((await directories(examRoot)).filter(validId).map(record)).then(rows=>rows.filter(Boolean));
   async function progressList(profile){
     const folder=join(userRoot,userFile(profile));
@@ -85,6 +109,7 @@ export function createRepository(root){
 
   async function catalogue(profile){
     const rows=(await allExams()).filter(entry=>!entry.deleted);
+    const seen=profile.admin||profile.login==='invitado'?null:await seenIds(profile,rows);
     return Promise.all(rows.map(async row=>{
       const {draft,attempts}=await getProgress(profile,row.id);
       const meta=normalizeMeta(row.meta||inferMeta(row.exam.titulo_simulacro));
@@ -92,6 +117,7 @@ export function createRepository(root){
       return {id:row.id,title:row.exam.titulo_simulacro,group:row.group,updated:row.updated,count:row.exam.preguntas.length,
         fecha:meta.fecha,tema:meta.tema,scale,
         ...(profile.admin?{review:reviewSummary(row)}:{}),
+        nuevo:Boolean(seen&&!seen.has(row.id)&&!attempts.length&&!draft),
         completed:attempts.length>0,attempts:attempts.length,resumable:Boolean(draft),last:attempts.length?
           (({items,...stats})=>stats)(grade(row.exam.preguntas,attempts.at(-1).answers,{scale})):undefined};
     }));
@@ -258,5 +284,6 @@ export function createRepository(root){
     });
   }
 
-  return {review,reviewRanking,root,examDir,examFile,record,publish,repair,edit,allExams,getProgress,progressFile,progressList,saveProgress,catalogue,exclusive};
+  return {review,reviewRanking,root,examDir,examFile,record,publish,repair,edit,allExams,getProgress,progressFile,progressList,saveProgress,catalogue,exclusive,
+    userData,saveUserData,progressMap,markSeen};
 }

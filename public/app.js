@@ -5,6 +5,7 @@ import {showReview} from './review.js';
 import {categories} from './categories.js';
 import {api as serverApi,newAttempt,readPending,writePending} from './session.js';
 import {createDemoApi,demoProfiles} from './demo-local.js';
+import {setupInsights,toolsNav,bindTools,inboxSection,setupInbox,newBanner,markSeen,resetAnnouncements} from './insights.js';
 
 const app=document.querySelector('#app');
 const dialog=document.querySelector('#confirm');
@@ -119,6 +120,8 @@ function showHome(error=''){
       '<button class="secondary" id="logout">Cerrar sesión</button>'}</div>
     <nav class="categories" aria-label="Tipos de simulacro">${Object.entries(categories).map(([key,label])=>
       `<button class="secondary" type="button" data-category="${key}" aria-pressed="${category===key}">${label}</button>`).join('')}</nav>
+    ${portable?'':toolsNav(profile)}
+    ${portable?'':'<div id="new-banner" class="new-banner" role="status" hidden></div>'}
     ${hostPC?'<details id="phone-link" class="surface phone-link"><summary>Conectar celular</summary><p id="phone-address" class="muted">Buscando la dirección de la PC…</p></details>':''}
     <p class="notice" role="alert" data-notice hidden></p>
     <section id="import-progress" class="import-jobs" aria-label="Importaciones en segundo plano" hidden></section>
@@ -147,6 +150,7 @@ function showHome(error=''){
           <button type="submit">${portable?'Simular importación':'Procesar y guardar'}</button>
         </form><p class="configuration" id="config-copy"></p>
       </section>
+      ${portable?'':inboxSection()}
       </div>`:''}
     ${!portable&&profile.login!=='invitado'||portable&&profile.admin?driveSection():''}
     ${mockCard()}`;
@@ -161,7 +165,7 @@ function showHome(error=''){
     }catch(reason){notice(reason.message);}
   };
   else $('#logout').onclick=async()=>{
-    try{await progressQueue;await request('/api/logout',{method:'POST'});liveFeed?.close();liveFeed=null;profile=null;showLogin();}
+    try{await progressQueue;await request('/api/logout',{method:'POST'});liveFeed?.close();liveFeed=null;profile=null;resetAnnouncements();showLogin();}
     catch(reason){notice(reason.message);}
   };
   for(const button of app.querySelectorAll('[data-category]')) button.onclick=()=>{
@@ -173,8 +177,12 @@ function showHome(error=''){
   if(profile.admin){
     setupImport();
     renderImportJobs();
-    if(!portable) void pollImports();
+    if(!portable){
+      void pollImports();
+      setupInbox(()=>{void pollImports();void loadCatalogue();});
+    }
   }
+  if(!portable) bindTools(app);
   setupDrive();
   if(!portable){
     watchCatalogue();
@@ -229,7 +237,7 @@ function watchCatalogue(){
     status('Repositorio en vivo');
     if(screen==='home') void loadCatalogue();
   });
-  liveFeed.addEventListener('catalogue',()=>{if(screen==='home') void loadCatalogue();});
+  liveFeed.addEventListener('catalogue',()=>{if(screen==='home'){void loadCatalogue();if(profile?.admin) void pollImports();}});
   liveFeed.onerror=()=>status('Reconectando actualizaciones…');
 }
 
@@ -370,6 +378,7 @@ function renderCatalogue(){
     const {category:group}=button.dataset;
     button.textContent=categories[group]+(counts.has(group)?' · '+counts.get(group):'');
   }
+  if(!portable) newBanner(catalogueRows);
   const inGroup=catalogueRows.filter(row=>row.group===category);
   renderFilters(inGroup);
   const key=row=>row.fecha||row.updated.slice(0,10);
@@ -383,7 +392,7 @@ function renderCatalogue(){
     return `<p class="muted review-line-mini">${parts.length?'Pendientes · '+parts.join(' · '):'Evidencia completa'} · Verificadas ${r.verified}/${r.total}</p>`;
   };
   section.innerHTML=items.map(row=>`<article class="surface catalogue-card"><div>
-    <h2>${escapeText(row.title)} ${row.completed?`<span class="check" title="Completado" aria-label="Completado">${icon('check',19)}</span>`:''}</h2>
+    <h2>${escapeText(row.title)} ${row.nuevo?'<span class="badge-new">Nuevo</span>':''}${row.completed?`<span class="check" title="Completado" aria-label="Completado">${icon('check',19)}</span>`:''}</h2>
     <p class="muted">${[row.fecha?'Examen '+examDate(row.fecha):'',row.tema?escapeText(row.tema):'',row.count+' preguntas',
       row.last?.graded?'Último resultado · '+scoreLabel(row.last):''].filter(Boolean).join(' · ')}</p>${profile.admin?reviewLine(row):''}</div>
     <div class="actions"><button data-open="${row.id}">${row.resumable?'Continuar':'Abrir'}</button>
@@ -652,6 +661,7 @@ async function openBank(id){
       }catch{}
     }
     if(profile!==viewer) return;
+    if(!portable) void markSeen(id);
     const {exam,audio,markdown,sources,ranking,state,note,group,meta}=data;
     startQuiz(exam,audio,{id,markdown,sources,ranking,state,note,group,meta,isDemo:portable});
   }catch(error){showHome(error.message);}
@@ -950,6 +960,8 @@ function results(expired=false){
   bindPlayers([...quiz.preguntas.map(q=>[String(q.id),audioSource(q)]),['ranking',rankAudio(quiz.ranking)]]);
 }
 
+setupInsights({app,request,icon,escapeText,notice,display,examDate,audioPanel,bindPlayers,
+  showHome:()=>showHome(),openBank,openReview,refresh:()=>renderCatalogue()});
 {
   app.innerHTML='<p class="muted">Abriendo SIMULA-GO…</p>';
   request('/api/config').then(data=>{

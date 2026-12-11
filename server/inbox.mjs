@@ -1,0 +1,144 @@
+// 1 · Bandeja de importación automática.
+// El creador deja el MP4 (o MP3) de la clase y el PDF del cuestionario en la carpeta
+// «Bandeja» de los datos de SIMULA-GO. Cada carpeta interna corresponde a un tipo de
+// simulacro; los archivos sueltos van a «Simulacro del día». Los pares se forman por la
+// fecha del nombre (20.02.24, 20-02-2024, 2024-02-20…) o, si en la carpeta hay solo un
+// audio y un PDF, entre ellos. Cuando un archivo deja de crecer, se importa y el original
+// pasa a «Procesados».
+import {mkdir,readdir,stat,rename,writeFile} from 'node:fs/promises';
+import {join,extname,basename} from 'node:path';
+import {categories} from '../public/categories.js';
+
+const MEDIA=['.mp4','.mp3'],DOCS=['.pdf'],TRANSCRIPTS=['.md'];
+export const INBOX_FOLDER='Bandeja';
+const DONE='Procesados',FAILED='Con errores';
+
+// Fecha contenida en el nombre, como «2024-02-20», o null.
+export function dateKey(name){
+  const text=basename(name,extname(name));
+  let match=text.match(/(?:^|\D)(20\d{2})[._\-/](\d{1,2})[._\-/](\d{1,2})(?:\D|$)/);
+  if(match) return valid(match[1],match[2],match[3]);
+  match=text.match(/(?:^|\D)(\d{1,2})[._\-/](\d{1,2})[._\-/](\d{4}|\d{2})(?:\D|$)/);
+  if(match) return valid(match[3].length===2?'20'+match[3]:match[3],match[2],match[1]);
+  return null;
+}
+function valid(year,month,day){
+  const y=Number(year),m=Number(month),d=Number(day);
+  if(m<1||m>12||d<1||d>31) return null;
+  return y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+}
+
+// Forma los pares de una carpeta. Devuelve {pairs:[{media,questionnaire,transcript,date}],waiting:[nombres]}.
+export function pairFiles(names){
+  const kind=name=>{
+    const ext=extname(name).toLowerCase();
+    return MEDIA.includes(ext)?'media':DOCS.includes(ext)?'questionnaire':TRANSCRIPTS.includes(ext)?'transcript':null;
+  };
+  const files=names.filter(name=>kind(name)&&!name.startsWith('.')&&!name.startsWith('~$'));
+  const groups=new Map(),undated=[];
+  for(const name of files){
+    const key=dateKey(name);
+    if(!key){undated.push(name);continue;}
+    if(!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(name);
+  }
+  const pairs=[],waiting=[];
+  const build=(list,date)=>{
+    const byKind={media:[],questionnaire:[],transcript:[]};
+    for(const name of list) byKind[kind(name)].push(name);
+    if(byKind.media.length===1&&byKind.questionnaire.length===1&&byKind.transcript.length<=1){
+      pairs.push({media:byKind.media[0],questionnaire:byKind.questionnaire[0],transcript:byKind.transcript[0]||null,date});
+    }else waiting.push(...list);
+  };
+  for(const [date,list] of groups) build(list,date);
+  if(undated.length){
+    // Sin fecha: solo se emparejan si no queda ambigüedad en la carpeta.
+    if(!groups.size) build(undated,null);
+    else waiting.push(...undated);
+  }
+  return {pairs,waiting:waiting.sort()};
+}
+
+export function titleFrom(name){
+  return basename(name,extname(name)).replace(/[_]+/g,' ').replace(/\s+/g,' ').trim().slice(0,180)||'Simulacro importado';
+}
+
+const folderGroups=()=>[[null,'diario'],...Object.entries(categories).map(([key,label])=>[label,key])];
+
+export function createInbox({root,intake,interval=20000,settle=15000,enabled=true,now=()=>Date.now()}){
+  const base=join(root,INBOX_FOLDER);
+  const seen=new Map(),events=[];
+  let timer=null,running=null,waiting=[],lastScan=null;
+  const log=(text,level='info')=>{
+    events.unshift({at:new Date(now()).toISOString(),text,level});
+    events.length=Math.min(events.length,30);
+  };
+  async function prepare(){
+    await mkdir(base,{recursive:true});
+    for(const [label] of folderGroups()) if(label) await mkdir(join(base,label),{recursive:true});
+    await mkdir(join(base,DONE),{recursive:true});
+    const guide=join(base,'LEEME.txt');
+    await stat(guide).catch(()=>writeFile(guide,'Deja aquí el MP4 (o MP3) de la clase y el PDF del cuestionario.\r\n'+
+      'Archivos sueltos: Simulacro del día. Para otro tipo, usa su carpeta.\r\n'+
+      'Para emparejar varios a la vez, incluye la fecha en ambos nombres (por ejemplo 20.02.24).\r\n'+
+      'SIMULA-GO los importa solo y mueve los originales a "Procesados".\r\n'));
+  }
+  // Un archivo está listo cuando su tamaño no cambió desde la revisión anterior y no se modificó hace poco.
+  async function ready(path){
+    const info=await stat(path).catch(()=>null);
+    if(!info||!info.size) return false;
+    const prior=seen.get(path);
+    seen.set(path,{size:info.size,mtime:info.mtimeMs});
+    return Boolean(prior&&prior.size===info.size&&prior.mtime===info.mtimeMs&&now()-info.mtimeMs>=settle);
+  }
+  async function move(folder,name,target){
+    const destination=join(base,target);
+    await mkdir(destination,{recursive:true});
+    let output=join(destination,name);
+    if(await stat(output).then(()=>true,()=>false)) output=join(destination,basename(name,extname(name))+' ('+now()+')'+extname(name));
+    await rename(join(folder,name),output);
+    seen.delete(join(folder,name));
+  }
+  async function scanOnce(){
+    await prepare();
+    const pending=[];
+    for(const [label,group] of folderGroups()){
+      const folder=label?join(base,label):base;
+      const names=(await readdir(folder,{withFileTypes:true}).catch(()=>[])).filter(entry=>entry.isFile()).map(entry=>entry.name);
+      const {pairs,waiting:loose}=pairFiles(names);
+      pending.push(...loose.map(name=>(label?label+'/':'')+name));
+      for(const pair of pairs){
+        const parts=[pair.media,pair.questionnaire,pair.transcript].filter(Boolean);
+        const states=await Promise.all(parts.map(name=>ready(join(folder,name))));
+        if(states.includes(false)){pending.push(...parts.map(name=>(label?label+'/':'')+name+' (copiándose)'));continue;}
+        const title=titleFrom(pair.questionnaire);
+        try{
+          await intake({group,title,date:pair.date,files:{media:join(folder,pair.media),questionnaire:join(folder,pair.questionnaire),
+            ...(pair.transcript?{transcript:join(folder,pair.transcript)}:{})}});
+          for(const name of parts) await move(folder,name,DONE);
+          log('Importación iniciada: '+title+' ('+categories[group]+').');
+        }catch(error){
+          if(error?.retry){pending.push(...parts.map(name=>(label?label+'/':'')+name+' (en espera)'));continue;}
+          for(const name of parts) await move(folder,name,FAILED).catch(()=>{});
+          log('No se pudo importar '+title+': '+(error?.message||'error desconocido')+' Los archivos están en «'+FAILED+'».','error');
+        }
+      }
+    }
+    waiting=pending;
+    lastScan=new Date(now()).toISOString();
+  }
+  function scan(){
+    if(!running) running=scanOnce().catch(error=>log('Error al revisar la bandeja: '+error.message,'error')).finally(()=>{running=null;});
+    return running;
+  }
+  function start(){
+    if(!enabled||timer) return;
+    void scan();
+    timer=setInterval(()=>void scan(),interval);
+    timer.unref?.();
+  }
+  function stop(){clearInterval(timer);timer=null;}
+  const status=()=>({enabled,folder:base,folders:folderGroups().filter(([label])=>label).map(([label,group])=>({label,group})),
+    waiting,events:events.slice(0,15),lastScan});
+  return {start,stop,scan,status,folder:base};
+}

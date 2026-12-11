@@ -1,4 +1,14 @@
-# Continuidad de SIMULA-GO 2.5.1
+# Continuidad de SIMULA-GO 2.6.0
+
+## Cambios de 2.6.0
+
+- `server/inbox.mjs`: bandeja automática (`DATA_DIR/Bandeja`), activa en escritorio (`SAA_INSTANCE`) o con `SIMULAGO_INBOX=on`;
+  `SIMULAGO_INBOX_SECONDS` (intervalo) y `SIMULAGO_INBOX_SETTLE` (espera de estabilidad). Rutas `GET/POST /api/bandeja`.
+- `server/insights.mjs`: `qualityReport`, `mistakeDeck`, `topicStats`, `groupRanking`. Rutas `/api/calidad` (creador),
+  `/api/repaso` (+ `/reiniciar`), `/api/estadisticas`, `/api/ranking-grupo`, `/api/vistos`.
+- `repository.mjs`: datos personales no sincronizados en `Usuarios/<login>/_vistos.json` y `_repaso.json`; `catalogue` marca `nuevo`
+  (la primera vez toma lo existente como visto; el creador no recibe avisos).
+- `public/insights.js`: pantallas nuevas; `test/insights.test.mjs`: 4 pruebas.
 
 ## Cambios de 2.5.0
 

@@ -1,7 +1,7 @@
 import {createServer} from 'node:http';
 import {execFile} from 'node:child_process';
 import {createReadStream,createWriteStream} from 'node:fs';
-import {mkdtemp,mkdir,rm,stat,readdir} from 'node:fs/promises';
+import {mkdtemp,mkdir,rm,stat,readdir,copyFile} from 'node:fs/promises';
 import {dirname,join,resolve,extname,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
@@ -10,7 +10,9 @@ import {pipeline} from 'node:stream/promises';
 import {createProviders} from './providers.mjs';
 import {JobError} from './schema.mjs';
 import {processClass} from './pipeline.mjs';
-import {createRepository,validId,recordFiles,readJson,atomicJson} from './repository.mjs';
+import {createRepository,validId,recordFiles,readJson,atomicJson,profiles} from './repository.mjs';
+import {qualityReport,mistakeDeck,topicStats,groupRanking} from './insights.mjs';
+import {createInbox} from './inbox.mjs';
 import {createAccounts} from './accounts.mjs';
 import {createDrive} from './drive.mjs';
 import {categories} from '../public/categories.js';
@@ -23,11 +25,11 @@ import {readFile} from 'node:fs/promises';
 const publicDir=resolve(dirname(fileURLToPath(import.meta.url)),'../public');
 const mime={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',
   mp3:'audio/mpeg',svg:'image/svg+xml',json:'application/json; charset=utf-8',png:'image/png',webmanifest:'application/manifest+json',woff2:'font/woff2'};
-const assets=new Set(['index.html','style.css','app.js','audio.js','quiz.js','demo.js','demo.mp3','icon.svg','categories.js','session.js','demo-local.js','simula-go-192.png','simula-go-512.png','simula-go-180.png','manifest.webmanifest','review.js']);
+const assets=new Set(['index.html','style.css','app.js','audio.js','quiz.js','demo.js','demo.mp3','icon.svg','categories.js','insights.js','session.js','demo-local.js','simula-go-192.png','simula-go-512.png','simula-go-180.png','manifest.webmanifest','review.js']);
 const jobPath=/^\/api\/jobs\/([\da-f-]{36})(?:\/(media|questionnaire|presentation|transcript|start))?$/i;
 const examPath=/^\/api\/exams\/([\da-f-]{36})(?:\/(audio|transcripcion|progreso|reprocesar|extracto|revision)(?:\/(ranking|\d{1,3}))?)?$/i;
 const formats={media:['.mp4','.mp3'],questionnaire:['.pdf'],presentation:['.ppt','.pptx','.pdf'],transcript:['.md']};
-const appVersion='2.5.1';
+const appVersion='2.6.0';
 const dataFolder=fileURLToPath(new URL('../data',import.meta.url));
 
 async function payload(req){
@@ -167,14 +169,55 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
     advanceJobs();
   }
   const statusOf=({id,title,group,repairId,state,stage,percent,detail,resumed})=>({id,title,group,examId:repairId||id,state,stage,percent,detail,resumed:Boolean(resumed)});
-  function startJob(job,res){
+  function queueJob(job){
     job.state='queued';
     job.detail='En espera de procesamiento.';
     job.changed=Date.now();
     void persist(job);
+  }
+  function startJob(job,res){
+    queueJob(job);
     json(res,202,{id:job.id});
     advanceJobs();
   }
+  const openJobs=()=>[...jobs.values()].filter(job=>['pending','queued','working'].includes(job.state)).length;
+  // 1 · Importación desde la bandeja: copia los archivos a un trabajo nuevo y lo pone en cola.
+  async function intakeInbox({group,title,date,files}){
+    if(await drive.readOnly?.().catch(()=>false)) throw new JobError('Esta PC está vinculada a Drive como alumno: la bandeja solo funciona en la PC del creador.');
+    if(openJobs()>=5) throw Object.assign(new JobError('Hay otras importaciones abiertas.',429),{retry:true});
+    if(!files.questionnaire&&!(providers.analysisReady??providers.ready)) throw new JobError('Falta el PDF del cuestionario.');
+    const paths={};
+    for(const [role,source] of Object.entries(files)){
+      const extension=extname(source).toLowerCase();
+      if(!formats[role]?.includes(extension)) throw new JobError('Formato no admitido: '+source);
+      const {size}=await stat(source);
+      if(role==='media'&&size>maxMB*1024*1024) throw new JobError('La grabación supera el máximo de '+maxMB+' MB.');
+    }
+    const id=randomUUID(),dir=await jobDir();
+    try{
+      for(const [role,source] of Object.entries(files)){
+        const target=join(dir,role+extname(source).toLowerCase());
+        await copyFile(source,target);
+        paths[role]=target;
+      }
+    }catch(error){await rm(dir,{recursive:true,force:true});throw error;}
+    const meta=normalizeMeta({fecha:date||''},true);
+    const job={id,dir,group,meta,title,accepted:{},paths,uploading:new Set(),state:'pending',stage:'',percent:0,
+      detail:'',changed:Date.now(),created:Date.now(),controller:new AbortController(),origin:'bandeja'};
+    jobs.set(id,job);
+    queueJob(job);
+    advanceJobs();
+    live.change();
+    return id;
+  }
+  const inbox=createInbox({root:repository.root,intake:intakeInbox,
+    enabled:env.SIMULAGO_INBOX==='on'||(env.SIMULAGO_INBOX!=='off'&&Boolean(env.SAA_INSTANCE)),
+    interval:limits(env.SIMULAGO_INBOX_SECONDS,20,1,3600)*1000,settle:limits(env.SIMULAGO_INBOX_SETTLE,15,0,600)*1000});
+  async function membersProgress(rows){
+    const people=profiles.filter(person=>person.login!=='invitado');
+    return Promise.all(people.map(async person=>({profile:person,progress:await repository.progressMap(person,rows)})));
+  }
+  const liveRows=async()=>(await repository.allExams()).filter(row=>!row.deleted);
   function advanceJobs(){
     const job=[...jobs.values()].find(item=>item.state==='queued');
     if(!server.listening||!job||active>=limit) return;
@@ -295,6 +338,58 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
       const user=member();
       await drive.sync();
       return json(res,200,await drive.status(user));
+    }
+    if(url.pathname==='/api/calidad'&&req.method==='GET'){
+      authenticated(true);
+      return json(res,200,qualityReport(await liveRows()));
+    }
+    if(url.pathname==='/api/bandeja'&&req.method==='GET'){
+      authenticated(true);
+      return json(res,200,inbox.status());
+    }
+    if(url.pathname==='/api/bandeja'&&req.method==='POST'){
+      authenticated(true);
+      if(!inbox.status().enabled) throw new JobError('La bandeja automática solo está activa en la aplicación de escritorio.',409);
+      await inbox.scan();
+      return json(res,200,inbox.status());
+    }
+    if(url.pathname==='/api/repaso'&&req.method==='GET'){
+      const user=authenticated();
+      const rows=await liveRows();
+      const mastered=new Set((await repository.userData(user,'repaso',{dominadas:[]})).dominadas||[]);
+      return json(res,200,{items:mistakeDeck(rows,await repository.progressMap(user,rows),mastered),mastered:mastered.size});
+    }
+    if(url.pathname==='/api/repaso'&&req.method==='POST'){
+      const user=authenticated();
+      const {examId,questionId,correct}=await payload(req);
+      if(!validId(examId)||!Number.isSafeInteger(questionId)||typeof correct!=='boolean') throw new JobError('La respuesta de repaso no es válida.');
+      const state=await repository.userData(user,'repaso',{dominadas:[]});
+      const key=examId+':'+questionId,set=new Set(state.dominadas||[]);
+      if(correct) set.add(key); else set.delete(key);
+      await repository.saveUserData(user,'repaso',{dominadas:[...set]});
+      return json(res,200,{mastered:set.size});
+    }
+    if(url.pathname==='/api/repaso/reiniciar'&&req.method==='POST'){
+      const user=authenticated();
+      await repository.saveUserData(user,'repaso',{dominadas:[]});
+      return json(res,200,{mastered:0});
+    }
+    if(url.pathname==='/api/estadisticas'&&req.method==='GET'){
+      const user=authenticated();
+      const rows=await liveRows();
+      return json(res,200,topicStats(rows,await repository.progressMap(user,rows)));
+    }
+    if(url.pathname==='/api/ranking-grupo'&&req.method==='GET'){
+      const user=authenticated();
+      const rows=await liveRows();
+      const report=groupRanking(rows,await membersProgress(rows));
+      return json(res,200,{...report,me:user.id,complete:Boolean(user.admin)});
+    }
+    if(url.pathname==='/api/vistos'&&req.method==='POST'){
+      const user=authenticated();
+      const {ids}=await payload(req);
+      if(!Array.isArray(ids)||ids.length>500) throw new JobError('La lista de simulacros no es válida.');
+      return json(res,200,{seen:await repository.markSeen(user,ids)});
     }
     if(url.pathname==='/api/exams'&&req.method==='GET'){
       return json(res,200,{items:await repository.catalogue(authenticated())});
@@ -476,11 +571,13 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
     json(res,error.status||500,{error:error instanceof JobError?error.message:'No se pudo completar la solicitud.'});
   }));
   server.requestTimeout=20*60*1000;
-  server.on('listening',()=>void resumeJobs());
+  server.on('listening',()=>{void resumeJobs();inbox.start();});
+  server.inbox=inbox;
   const close=server.close.bind(server);
   server.close=(callback)=>{live.close();return close(callback);};
   server.on('close',()=>{
     clearInterval(sweep);
+    inbox.stop();
     live.close();
     drive.close();
     for(const job of jobs.values()){
