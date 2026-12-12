@@ -288,3 +288,4 @@ details.rank summary{cursor:pointer}
 .drive-tools #sync[hidden]{display:none}
 .drive-tools #sync.spinning svg{animation:sg-spin 1s linear infinite}
 @keyframes sg-spin{to{transform:rotate(360deg)}}
+.drive-steps{margin:.4rem 0 .6rem 1.2rem;padding:0;line-height:1.55}

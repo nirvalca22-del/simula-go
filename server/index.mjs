@@ -16,6 +16,7 @@ import {createInbox} from './inbox.mjs';
 import {createAccounts} from './accounts.mjs';
 import {createDrive,readInvitation} from './drive.mjs';
 import {categories} from '../public/categories.js';
+import {createFolderSync,findDriveFolder} from './folder-sync.mjs';
 import {createLive} from './live.mjs';
 import {verifiedFile} from './verified.mjs';
 import {evidenceStatus,reviewSummary,KEY_SOURCES,TOPICS,normalizeMeta} from './review.mjs';
@@ -29,7 +30,7 @@ const assets=new Set(['index.html','style.css','app.js','audio.js','quiz.js','de
 const jobPath=/^\/api\/jobs\/([\da-f-]{36})(?:\/(media|questionnaire|presentation|transcript|start))?$/i;
 const examPath=/^\/api\/exams\/([\da-f-]{36})(?:\/(audio|transcripcion|progreso|reprocesar|extracto|revision)(?:\/(ranking|\d{1,3}))?)?$/i;
 const formats={media:['.mp4','.mp3'],questionnaire:['.pdf'],presentation:['.ppt','.pptx','.pdf'],transcript:['.md']};
-const appVersion='2.11.0';
+const appVersion='2.12.0';
 const dataFolder=fileURLToPath(new URL('../data',import.meta.url));
 
 async function payload(req){
@@ -96,7 +97,10 @@ function limits(value,fallback,min,max){
 }
 
 export function makeServer({env=process.env,providers=createProviders(env),processVideo=processClass,
-  repository=createRepository(resolve(env.DATA_DIR||dataFolder)),drive=createDrive(env,repository),network}={}){
+  repository=createRepository(resolve(env.DATA_DIR||dataFolder)),drive=createDrive(env,repository),network,
+  // Google Drive para escritorio: solo en la app de escritorio (o con SIMULAGO_SYNC_DIR).
+  folder=createFolderSync({repo:repository,env,locate:()=>env.SAA_INSTANCE||env.SIMULAGO_SYNC_DIR?findDriveFolder(env):'',
+    interval:limits(env.SIMULAGO_SYNC_SECONDS,120,10,3600)*1000})}={}){
   const maxMB=limits(env.MAX_UPLOAD_MB,600,1,1024),maxDocs=80;
   const maxDuration=limits(env.MAX_VIDEO_MINUTES,150,1,180)*60;
   function fileSpec(role,description){
@@ -111,6 +115,9 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
   const accounts=createAccounts(env.APP_PASSWORD||'1234');
   const live=createLive();
   drive.onSynced?.(()=>live.change());
+  folder.onPulled?.(()=>live.change());
+  // Con la carpeta de Drive para escritorio activa, la PC del creador no usa además la API (evita duplicados).
+  drive.pauseCreator?.(()=>folder.active());
   const jobs=new Map();
   let active=0;
   const limit=providers.localAudio?1:2;
@@ -239,7 +246,7 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
         else await repository.publish(job,result);
         live.change();
         Object.assign(job,{state:'done',percent:100,detail:result.note||'Simulacro guardado.',changed:Date.now()});
-        drive.schedule();
+        drive.schedule();folder.schedule();
       }catch(error){
         if(!job.keep) void persist(Object.assign(job,{state:signal.aborted?'cancelled':'failed'}));
         Object.assign(job,{state:signal.aborted?'cancelled':'failed',changed:Date.now(),
@@ -310,7 +317,7 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
       return json(res,200,{ok:true});
     }
     if(url.pathname==='/api/drive'&&req.method==='GET'){
-      return json(res,200,await drive.status(member()));
+      return json(res,200,{...await drive.status(member()),folder:folder.status()});
     }
     if(url.pathname==='/api/drive/config'&&req.method==='POST'){
       const user=member();
@@ -339,8 +346,12 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
     }
     if(url.pathname==='/api/drive/sync'&&req.method==='POST'){
       const user=member();
-      await drive.sync();
-      return json(res,200,await drive.status(user));
+      const linked=await drive.status(user);
+      if(folder.active()){
+        await folder.sync();
+        if(linked.connected&&linked.role==='alumno') await drive.sync();
+      }else await drive.sync();
+      return json(res,200,{...await drive.status(user),folder:folder.status()});
     }
     // 2 · Gestión de alumnos (creador) ---------------------------------------------
     const studentView=async person=>({id:person.id,login:person.login,name:person.name,
@@ -359,7 +370,7 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
       const guest=list.findIndex(person=>person.login==='invitado');
       list.splice(guest<0?list.length:guest,0,student);
       await saveProfiles(repository.root,list);
-      drive.schedule();
+      drive.schedule();folder.schedule();
       return json(res,201,await studentView(student));
     }
     const studentMatch=url.pathname.match(/^\/api\/alumnos\/([a-z0-9-]{1,40})$/);
@@ -509,7 +520,7 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
         const creator=authenticated(true);
         const updated=await repository.review(id,Number(fragment),await payload(req),creator);
         live.change();
-        drive.schedule();
+        drive.schedule();folder.schedule();
         const question=updated.exam.preguntas.find(q=>q.id===Number(fragment));
         return json(res,200,{question,source:updated.sources?.[question.id]||null,status:evidenceStatus(updated,question),summary:reviewSummary(updated)});
       }
@@ -518,27 +529,27 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
         const body=await payload(req);
         const updated=await repository.reviewRanking(id,body.ranking??null,creator);
         live.change();
-        drive.schedule();
+        drive.schedule();folder.schedule();
         return json(res,200,{ranking:updated.ranking});
       }
       if(req.method==='DELETE'&&!resource){
         authenticated(true);
         await repository.edit(id,{delete:true});
         live.change();
-        drive.schedule();
+        drive.schedule();folder.schedule();
         return json(res,200,{ok:true});
       }
       if(req.method==='PATCH'&&!resource){
         authenticated(true);
         await repository.edit(id,await payload(req));
         live.change();
-        drive.schedule();
+        drive.schedule();folder.schedule();
         return json(res,200,{ok:true});
       }
       if(req.method==='PUT'&&resource==='progreso'){
         const state=await repository.saveProgress(user,id,await payload(req));
         live.change(user.id);
-        drive.schedule();
+        drive.schedule();folder.schedule();
         return json(res,200,{state});
       }
       if(req.method==='GET'&&!resource){
@@ -638,7 +649,7 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
     json(res,error.status||500,{error:error instanceof JobError?error.message:'No se pudo completar la solicitud.'});
   }));
   server.requestTimeout=20*60*1000;
-  server.on('listening',()=>{void resumeJobs();inbox.start();});
+  server.on('listening',()=>{void resumeJobs();inbox.start();folder.start();});
   server.inbox=inbox;
   const close=server.close.bind(server);
   server.close=(callback)=>{live.close();return close(callback);};
@@ -647,6 +658,7 @@ export function makeServer({env=process.env,providers=createProviders(env),proce
     inbox.stop();
     live.close();
     drive.close();
+    folder.stop();
     for(const job of jobs.values()){
       // Los trabajos en cola o en curso se conservan para reanudarlos al volver a abrir SIMULA-GO.
       if(['queued','working'].includes(job.state)) job.keep=true;

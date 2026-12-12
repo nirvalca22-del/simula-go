@@ -1,6 +1,15 @@
-# SIMULA-GO 2.11.0
+# SIMULA-GO 2.12.0
 
 Aplicación web independiente. Importa una clase, reconstruye un cuestionario interactivo, conserva el avance por usuario y reproduce la voz original al revisar las respuestas.
+
+## Novedades de 2.12.0 · Sincronización sin configuración
+
+- **Google Drive para escritorio.** Si la PC tiene instalado Google Drive para escritorio con la cuenta del creador, SIMULA-GO lo
+  detecta solo (`G:\Mi unidad`, `Mi unidad` o `My Drive`) y sincroniza en `Mi unidad\SIMULA-GO`: simulacros con sus audios,
+  avances (se combinan los intentos de todas las PC), estadísticas y la lista de alumnos. Al abrir la app, tras cada cambio y cada
+  2 minutos. No hace falta cliente OAuth, archivo JSON ni código. `SIMULAGO_SYNC_DIR` fija otra carpeta; `SIMULAGO_SYNC=off` la apaga.
+- Con esa carpeta activa, la PC del creador no usa además la API de Drive. La API (cliente OAuth) sigue siendo necesaria solo
+  para que los alumnos sincronicen desde sus propias PC.
 
 ## Novedades de 2.11.0 · Drive con un botón y verificación cruzada
 

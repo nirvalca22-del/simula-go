@@ -255,8 +255,11 @@ function driveSection(){
   return `<section class="surface flow drive-tools" id="drive-panel"><h2>Google Drive</h2>
     <p class="configuration" id="drive-status">Comprobando conexión…</p>
     <div id="drive-setup" hidden>
-      ${profile.admin?`<p class="muted">Primera vez en esta PC: guarda en tu carpeta <strong>Descargas</strong> el archivo <code>client_secret….json</code> del cliente OAuth de Google Cloud. SIMULA-GO lo detecta solo; no hace falta elegirlo.</p>
-      <div class="actions"><button type="button" class="secondary" id="drive-find">Buscar de nuevo</button></div>`:''}
+      ${profile.admin?`<ol class="drive-steps"><li>Instala <a href="https://www.google.com/drive/download/" target="_blank" rel="noopener">Google Drive para escritorio</a> en esta PC.</li>
+        <li>Inicia sesión en Drive con la cuenta del creador.</li>
+        <li>Listo: SIMULA-GO detecta la unidad (por ejemplo <code>G:\\Mi unidad</code>) y sincroniza solo en <code>Mi unidad\\SIMULA-GO</code>. Repite en cada PC.</li></ol>
+      <div class="actions"><button type="button" class="secondary" id="drive-find">Buscar de nuevo</button></div>
+      <details><summary>Otra opción (avanzada): cliente OAuth de Google Cloud</summary><p class="muted">Guarda el archivo <code>client_secret….json</code> en Descargas; SIMULA-GO lo detecta solo y aparece <strong>Conectar con Google</strong>. Es necesaria para que los alumnos sincronicen desde sus propias PC.</p></details>`:''}
       <details ${profile.admin?'':'open'}><summary>${profile.admin?'¿Ya configuraste Drive en otra PC? Usa su código':'Código de invitación del creador'}</summary>
         <form id="drive-config" class="fields">
           <label>Código de invitación<input name="code" autocomplete="off" spellcheck="false" placeholder="SGO1-…"></label>
@@ -331,11 +334,17 @@ async function updateDrive(){
         'Conecta tu cuenta de Google ('+profile.login+') para recibir los simulacros y guardar tu avance.'):
       profile.admin?'Guardado solo en esta PC. Falta configurar Google Drive una vez.':
         'Guardado local activo. Pega el código de invitación que te envió el creador.');
+    const local=drive.folder?.active&&!(drive.connected&&drive.role==='alumno');
+    if(local){
+      panel.textContent=(drive.folder.error||'Sincronización automática activa con Google Drive para escritorio en '+drive.folder.path+
+        '. Simulacros, avances, estadísticas y alumnos se comparten con tus otras PC y el celular')+
+        (drive.folder.last?' · Última sincronización '+new Date(drive.folder.last).toLocaleString('es-PE'):' · Sincronizando…');
+    }
     const canConnect=hostPC||location.protocol==='https:';
-    if(!canConnect&&!drive.connected) panel.textContent=drive.configured?'Vincula Google Drive desde SIMULA-GO en la PC.':'Guardado en la PC. Configura Google Drive desde SIMULA-GO en la PC.';
-    $('#drive-setup').hidden=drive.configured||!canConnect;
-    $('#drive-connect').hidden=!canConnect||!drive.configured||drive.connected&&!drive.error;
-    $('#sync').hidden=!drive.connected;
+    if(!local&&!canConnect&&!drive.connected) panel.textContent=drive.configured?'Vincula Google Drive desde SIMULA-GO en la PC.':'Guardado en la PC. Configura Google Drive desde SIMULA-GO en la PC.';
+    $('#drive-setup').hidden=local||drive.configured||!canConnect;
+    $('#drive-connect').hidden=local||!canConnect||!drive.configured||drive.connected&&!drive.error;
+    $('#sync').hidden=!drive.connected&&!local;
     $('#drive-disconnect').hidden=!drive.connected||!canConnect;
     $('#drive-link').hidden=!drive.url;
     if(drive.url) $('#drive-link').href=drive.url;

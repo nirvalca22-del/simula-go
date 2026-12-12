@@ -1,4 +1,12 @@
-# Continuidad de SIMULA-GO 2.11.0
+# Continuidad de SIMULA-GO 2.12.0
+
+## Cambios de 2.12.0
+
+- `server/folder-sync.mjs`: `findDriveFolder` (letras de unidad + `Mi unidad`/`My Drive`, `USERPROFILE`) y `createFolderSync`
+  (simulacros por `updated`, archivos antes que el JSON; avance con `mergeProgress`; `Usuarios/perfiles.json`). Activa solo con
+  `SAA_INSTANCE` (app de escritorio) o `SIMULAGO_SYNC_DIR`. `GET /api/drive` devuelve `folder`; `POST /api/drive/sync` la usa.
+- `drive.pauseCreator(check)`: la API no sincroniza como creador mientras la carpeta local está activa.
+- Prueba nueva: `test/folder-sync.test.mjs`.
 
 ## Cambios de 2.11.0
 

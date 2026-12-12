@@ -1,6 +1,6 @@
 {
   "name": "simulacroaudio-ai",
-  "version": "2.11.0",
+  "version": "2.12.0",
   "private": true,
   "type": "module",
   "engines": { "node": ">=22.13" },

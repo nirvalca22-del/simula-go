@@ -453,8 +453,10 @@ export function createDrive(env,repo,{request=fetch,interval=10*60*1000}={}){
     await syncProgress(mine.id,profile,examId=>examId+OWN);
   }
 
+  let pausedCreator=null;
   async function syncAll(){
     const linked=await link();
+    if(linked.role==='creador'&&pausedCreator?.()){last=version();return;}
     if(linked.role==='creador') await creatorSync(linked);
     else await studentSync(linked);
     last=version();
@@ -482,5 +484,5 @@ export function createDrive(env,repo,{request=fetch,interval=10*60*1000}={}){
     timer.unref?.();
   }
   function close(){clearTimeout(scheduled);clearTimeout(first);clearInterval(timer);}
-  return {authorize,finish,status,sync,schedule,close,configure,disconnect,readOnly,role,invitationFor,sharedLogins,revoke,onSynced:callback=>{notify=callback;}};
+  return {authorize,finish,status,sync,schedule,close,configure,disconnect,readOnly,role,invitationFor,sharedLogins,revoke,pauseCreator:check=>{pausedCreator=check;},onSynced:callback=>{notify=callback;}};
 }
